@@ -41,7 +41,7 @@ namespace native_x_renderer {
 
 class RayTracing {
  public:
-  enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections, kBounce };
+  enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections, kBounce, kShadows };
   using Matrix = std::array<float, 12>;  // AmbientOcclusion::Camera::view's
   static Debug ParseDebug(std::string_view name);
   // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-13) or
@@ -95,7 +95,7 @@ class RayTracing {
 
   bool Initialize(Diligent::IRenderDevice* device, Debug debug);
   bool active() const { return active_; }
-  bool debug_reflections() const { return debug_ == Debug::kReflections || debug_ == Debug::kBounce; }
+  bool debug_reflections() const { return debug_ >= Debug::kReflections; }
   bool debug() const { return debug_ != Debug::kOff; }
 
   // The renderer's thread: a view's draws, collected.
@@ -125,10 +125,12 @@ class RayTracing {
   bool reflects() const { return reflect_.srb != nullptr; }
   // D-next-16: and the light that bounces, `bounce` its strength; both from the view's color as the game drew it.
   bool bounces() const { return bounce_.srb != nullptr; }
+  // D-next-17: and the shadows of the lights over the stage, `shadows` their strength, which darken it.
+  bool shades() const { return shadow_.srb != nullptr; }
   void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
                        Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
                        const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
-                       float strength, float bounce);
+                       float strength, float bounce, float shadows);
 
   // For the log, since the last call.
   std::string TakeStats();
@@ -139,12 +141,16 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
   };
   struct ReflectConstants;
+  // `known`: the surfaces the shadows found in this view, null when they are off.
   bool TraceBounce(Diligent::IDeviceContext* context, ReflectConstants& constants, Diligent::ITextureView* color,
-                   Diligent::ITextureView* depth);
+                   Diligent::ITextureView* depth, Diligent::ITexture* known);
+  bool TraceShadows(Diligent::IDeviceContext* context, ReflectConstants& constants, Diligent::ITextureView* color,
+                    Diligent::ITextureView* depth);
   GlossPipeline* GlossPipelineFor(const Draw& draw);
   void DrawGloss(Diligent::IDeviceContext* context, Diligent::ITextureView* depth, uint32_t width, uint32_t height);
   bool Reserve(uint32_t triangles);
-  Pass* CompositePass(Diligent::TEXTURE_FORMAT format, bool add);
+  enum class Blend { kReplace, kAdd, kMultiply };
+  Pass* CompositePass(Diligent::TEXTURE_FORMAT format, Blend how);
   void Composite(Diligent::IDeviceContext* context, Pass& pass, Diligent::ITextureView* color,
                  Diligent::ITextureView* result);
   bool ResultTexture(Diligent::RefCntAutoPtr<Diligent::ITexture>& texture, const char* name, uint32_t width,
@@ -185,7 +191,7 @@ class RayTracing {
   std::array<uint32_t, kCounters> last_counters_{};
   std::array<std::atomic<uint64_t>, kCounters> pixels_{};
   Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
-  std::map<std::pair<Diligent::TEXTURE_FORMAT, bool>, Pass> composite_;
+  std::map<std::pair<Diligent::TEXTURE_FORMAT, Blend>, Pass> composite_;
   Pass reflect_, reflect_keep_, reflect_blur_;  // D-next-14
   Pass normals_;                                // D-next-15
   Diligent::RefCntAutoPtr<Diligent::IBuffer> marks_, corners_;
@@ -199,9 +205,13 @@ class RayTracing {
   // The views' light and their surfaces, this one's at bounce_turn_ and the last one's; the filter's; the view's size.
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> bounce_history_, bounce_surface_, bounce_work_;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 1> bounce_light_;
-  std::array<float, 12> bounce_last_world_{};
-  std::array<float, 4> bounce_last_ray_{};
+  std::array<float, 12> last_world_{};  // the last view's, for what is averaged over several
+  std::array<float, 4> last_ray_{};
   uint32_t bounce_view_ = 0, bounce_turn_ = 0;
+  Pass shadow_;  // D-next-17, its textures as the bounced light's
+  std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> shadow_history_, shadow_surface_, shadow_work_;
+  Diligent::RefCntAutoPtr<Diligent::ITexture> shadow_view_;
+  uint32_t shadow_last_ = 0, shadow_turn_ = 0;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> reflections_;
 };
 

@@ -304,11 +304,17 @@ class Settings final : public rex::SettingOwner {
                     "this or the reflections are above 0 at startup it can be turned off and on while the game runs. "
                     "Needs a graphics card with ray queries");
   // renderer.cpp
+  REX_SETTING(f64, ray_shadows, 0.0,
+              "Experimental: the shadows of the lights over the stage in the main 3D view, by rays through its scene "
+                    "(D-next-17): sharp where things touch, softer the farther they are. Their strength, 1 as "
+                    "measured, 1.5 at most. 0: none, if this, the bounced light or the reflections are above 0 at "
+                    "startup it can be turned off and on while the game runs. Needs a graphics card with ray queries");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
                     "rays against the game's depth: green the same surface, red nearer, blue farther, magenta "
-                    "missed), or reflections or bounce (alone; with their settings). Needs a graphics "
+                    "missed), or reflections, bounce or shadows (alone; with their settings). Needs a graphics "
                     "card with ray queries");
   // renderer.cpp
   REX_SETTING(std::string, ao_resolution, "full",
@@ -514,6 +520,7 @@ inline constexpr struct {
     {"native_x_renderer_ao_rays", "native_x_renderer.ao_rays"},
     {"native_x_renderer_reflections", "native_x_renderer.reflections"},
     {"native_x_renderer_bounced_light", "native_x_renderer.bounced_light"},
+    {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
     {"native_x_renderer_ray_tracing_debug", "native_x_renderer.ray_tracing_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},

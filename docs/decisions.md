@@ -7452,3 +7452,28 @@ Heilm's Keep stays there too but in its heaviest shot: 155 to 160 on average wit
 without. Alone it works as well.
 
 **Limits:** those of D-next-14. The light follows a flash some 0.15 to 0.3 s late. Faces are lit by their triangles.
+
+## D-next-17 — Ray-traced shadows (2026-12-26, BaGutti)
+
+**Symptom:** the game's shadow map darkens each character by itself only, and the floor shows the band as blurred
+silhouettes inside the spotlights. Drums, instruments, stands and speakers cast nothing.
+
+**Decision:** `ray_shadows` (0, off, by default; the strength, up to 1.5) darkens, at the main 3D view's end, what two
+lights over the stage do not reach, by rays through D-next-12's scene.
+
+- The lights are the renderer's. The game's shadow map has one of its own for each character, always before them, so
+  there is none to take for a whole stage. These have fixed directions in the world, one on either side of the band: a
+  stage may face either way, and one light left the shadows hidden behind who casts them.
+- Each is a disc: a ray to a place of it, so a boot's shadow is sharp and a head's soft. What is over 7 units (meters)
+  away casts none, or the venue's roof would darken it all.
+- At half the view's size, averaged over up to 10 views and filtered, as the bounced light, which takes the surfaces
+  found here and saves its own rays for them.
+- It multiplies the color, before the reflections and the bounced light add theirs, and never to black.
+- `ray_tracing_debug` = shadows shows it alone. F2 and `RayShadowsReady()` as with the reflections.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, `ao` ultra, `ao_rays` 8,
+`reflections` 1, `bounced_light` 1): 0.2 to 0.5 ms a frame. Everpop Awards takes 4.9 to 6.7 ms, over the 6.06 of 165 FPS
+in its two heaviest shots, one of which is there without the shadows too (6.4). Will Heilm's Keep takes 4.1 to 6.1.
+
+**Limits:** those of D-next-14: what is cut out by its alpha (hair, a microphone's stand) casts none. The lights do not
+follow the game's own.

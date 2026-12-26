@@ -25,7 +25,7 @@ struct RayTracing::ReflectConstants {
   float strength;
   uint32_t views, triangles, history;  // history: the last view's bounced light can be used (D-next-16)
   float last_world[3][4], last_ray[4];
-  float bounce, pad[3];
+  float bounce, shadows, pad[2];
 };
 
 namespace {
@@ -151,7 +151,7 @@ void main() {
 constexpr char kReflectCommon[] = R"(
 layout(std140, binding = 0) uniform RtReflect {
   vec4 ray; vec4 depth_unpack; vec4 world[3]; uvec2 size; uint step_size; uint debug; float strength; uint views;
-  uint triangles; uint history; vec4 last_world[3]; vec4 last_ray; float bounce;
+  uint triangles; uint history; vec4 last_world[3]; vec4 last_ray; float bounce; float shadows;
 };
 struct Seen { uint key, color, view, pad; };
 const uint kCells = 1u << 20;
@@ -421,7 +421,7 @@ void main() {
         float noise = fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
         vec3 sum = vec3(0.0);
         for (int i = 0; i < kRays; ++i) {
-          float around = 6.2831853 * fract(noise + float(i) * 0.5);
+          float around = 6.2831853 * fract(noise + float(i) / float(kRays));
           float across = roughness * sqrt(fract(noise * 7.13 + (float(i) + 0.5) / float(kRays)));
           vec3 facet = normalize(normal + (tangent * cos(around) + bitangent * sin(around)) * across);
           vec3 mirrored = reflect(view, facet);
@@ -491,8 +491,7 @@ layout(rgba16f, binding = 7) uniform writeonly image2D out_surface;
 layout(binding = 8) uniform sampler2D last_light;
 layout(binding = 9) uniform sampler2D last_surface;
 )";
-constexpr char kBounceMain[] = R"(
-const float kViews = 24.0;  // averaged at the most
+constexpr char kLast[] = R"(
 float Noise(vec2 at, float turn) {
   return fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715))) + float(views & 1023u) * turn);
 }
@@ -517,6 +516,10 @@ vec4 Last(vec3 at) {
   }
   return weights > 0.0 ? sum / weights : vec4(0.0);
 }
+)";
+constexpr char kBounceMain[] = R"(
+layout(binding = 10) uniform sampler2D known_surface;  // the shadows' of this view, where step_size is 1
+const float kViews = 24.0;  // averaged at the most
 void main() {
   ivec2 place = ivec2(gl_GlobalInvocationID.xy);
   ivec2 pixel = place * 2;
@@ -525,16 +528,23 @@ void main() {
   float depth = ViewDepth(pixel);
   if (depth > 0.0) {
     vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
-    rayQueryEXT query;
-    float tolerance = max(depth * 0.02, 0.02);
-    rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
-                          depth + tolerance);
-    while (rayQueryProceedEXT(query)) {}
-    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-      uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
-      vec3 a = positions[first].xyz;
-      vec3 normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
-      if (dot(normal, direction) > 0.0) normal = -normal;
+    vec3 normal = vec3(0.0);
+    if (step_size == 1u) {
+      normal = texelFetch(known_surface, place, 0).xyz;
+    } else {
+      rayQueryEXT query;
+      float tolerance = max(depth * 0.02, 0.02);
+      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
+                            depth + tolerance);
+      while (rayQueryProceedEXT(query)) {}
+      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
+        vec3 a = positions[first].xyz;
+        normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
+        if (dot(normal, direction) > 0.0) normal = -normal;
+      }
+    }
+    if (dot(normal, normal) > 0.5) {
       // A place seen a while is lit anew every second view, a checkerboard of them in each.
       vec4 last = Last(ToWorld(direction * depth));
       if (last.a >= 8.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
@@ -553,6 +563,66 @@ void main() {
         result = vec4(mix(last.rgb, light, 1.0 / count), count);
       }
       surface = vec4(normal, depth);
+    }
+  }
+  imageStore(out_result, place, result);
+  imageStore(out_surface, place, surface);
+}
+)";
+
+// D-next-17. The shadows of the lights over the stage: two wide ones, one before the band and one behind it, so what is
+// close to a surface casts a sharp shadow on it and what is far a soft one. Half the view's
+// size and averaged, as the bounced light.
+constexpr char kShadow[] = R"(
+const float kViews = 10.0;   // averaged at the most
+const float kWide = 0.055;   // a light's radius at a distance of 1
+const float kFar = 7.0;      // what is farther up casts none: the venue's roof and rig
+void main() {
+  ivec2 place = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 pixel = place * 2;
+  if (any(greaterThanEqual(uvec2(pixel), size))) return;
+  vec4 result = vec4(0.0), surface = vec4(0.0);
+  float depth = ViewDepth(pixel);
+  if (depth > 0.0) {
+    vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
+    rayQueryEXT query;
+    float tolerance = max(depth * 0.02, 0.02);
+    rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
+                          depth + tolerance);
+    while (rayQueryProceedEXT(query)) {}
+    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+      uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
+      vec3 a = positions[first].xyz;
+      vec3 normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
+      if (dot(normal, direction) > 0.0) normal = -normal;
+      surface = vec4(normal, depth);
+      vec4 last = Last(ToWorld(direction * depth));
+      // As the bounced light: a place seen a while in every second view, a checkerboard.
+      if (last.a >= 4.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
+        result = last;
+      } else {
+        float count = min(last.a + 1.0, kViews);
+        float shade = 0.0;
+        vec3 origin = direction * depth + normal * (depth * 0.001 + 0.006);
+        for (int i = 0; i < 2; ++i) {
+          // In the world's space, where the light is.
+          vec3 light = normalize(i == 0 ? vec3(0.75, 1.0, 0.55) : vec3(-0.55, 1.0, -0.75));
+          vec3 across = normalize(cross(light, vec3(0.0, 0.0, 1.0)));
+          float around = 6.2831853 * (Noise(vec2(place), 0.61803399) + float(i) * 0.5);
+          float out_from = kWide * sqrt(Noise(vec2(place) + vec2(13.0, 71.0) + float(i) * 37.0, 0.75487767));
+          vec3 there = normalize(light + (across * cos(around) + cross(light, across) * sin(around)) * out_from);
+          vec3 towards = vec3(dot(world[0].xyz, there), dot(world[1].xyz, there), dot(world[2].xyz, there));
+          // A surface turned away from it has no light of it to lose.
+          float facing = smoothstep(0.05, 0.5, dot(normal, towards));
+          if (facing <= 0.0) continue;
+          rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.0, towards, kFar);
+          while (rayQueryProceedEXT(query)) {}
+          if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+            shade += facing * 0.5 * (1.0 - smoothstep(0.6, 1.0, rayQueryGetIntersectionTEXT(query, true) / kFar));
+          }
+        }
+        result = vec4(vec3(mix(last.r, shade, 1.0 / count)), count);
+      }
     }
   }
   imageStore(out_result, place, result);
@@ -616,6 +686,12 @@ void main() {
     }
   }
   vec3 result = sum.a > 1e-5 ? sum.rgb / sum.a : vec3(0.0);
+  // The shadows (D-next-17) are what the color is multiplied by. The game has shadows of its own there, and its light
+  // is not all from above: never black.
+  if (step_size == 0u) {
+    imageStore(out_result, pixel, vec4(vec3(1.0 - min(result.r * shadows, 0.85)), 1.0));
+    return;
+  }
   if (debug != 2u) {
     vec3 color = texelFetch(scene_color, pixel, 0).rgb;
     float most = max(color.r, max(color.g, color.b));
@@ -738,6 +814,7 @@ RayTracing::Debug RayTracing::ParseDebug(std::string_view name) {
   if (name == "normals") return Debug::kNormals;
   if (name == "match") return Debug::kMatch;
   if (name == "bounce") return Debug::kBounce;
+  if (name == "shadows") return Debug::kShadows;
   if (name == "reflections") return Debug::kReflections;
   REXLOG_WARN("[native_x_renderer] native_x_renderer_ray_tracing_debug \"{}\" unknown: off", name);
   return Debug::kOff;
@@ -747,7 +824,7 @@ bool RayTracing::Wanted() {
   // Once: ao_rays changes while the game runs, and what was made without ray tracing cannot serve it later.
   static const bool wanted =
       ParseDebug(GetSettings().ray_tracing_debug.Get()) != Debug::kOff || GetSettings().reflections.Get() > 0.0 ||
-      GetSettings().bounced_light.Get() > 0.0 ||
+      GetSettings().bounced_light.Get() > 0.0 || GetSettings().ray_shadows.Get() > 0.0 ||
       (GetSettings().ao_rays.Get() > 0 &&
        AmbientOcclusion::ParseQuality(GetSettings().ao.Get()) != AmbientOcclusion::Quality::kOff);
   return wanted;
@@ -1146,8 +1223,8 @@ void RayTracing::Build(IDeviceContext* context) {
   context->BuildTLAS(tlas);
 }
 
-RayTracing::Pass* RayTracing::CompositePass(TEXTURE_FORMAT format, bool add) {
-  auto [it, added] = composite_.try_emplace({format, add});
+RayTracing::Pass* RayTracing::CompositePass(TEXTURE_FORMAT format, Blend how) {
+  auto [it, added] = composite_.try_emplace({format, how});
   Pass& pass = it->second;
   if (!added) return pass.srb ? &pass : nullptr;
   auto vs = CreateShader(device_, SHADER_TYPE_VERTEX, kCompositeVS, "NativeXRenderer ray tracing debug VS");
@@ -1161,12 +1238,12 @@ RayTracing::Pass* RayTracing::CompositePass(TEXTURE_FORMAT format, bool add) {
   info.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
   info.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
-  if (add) {
+  if (how != Blend::kReplace) {
     // A screen: the reflection takes what the color leaves below 1, so nothing burns out.
     RenderTargetBlendDesc& blend = info.GraphicsPipeline.BlendDesc.RenderTargets[0];
     blend.BlendEnable = True;
-    blend.SrcBlend = BLEND_FACTOR_INV_DEST_COLOR;
-    blend.DestBlend = BLEND_FACTOR_ONE;
+    blend.SrcBlend = how == Blend::kAdd ? BLEND_FACTOR_INV_DEST_COLOR : BLEND_FACTOR_ZERO;
+    blend.DestBlend = how == Blend::kAdd ? BLEND_FACTOR_ONE : BLEND_FACTOR_SRC_COLOR;
     blend.SrcBlendAlpha = BLEND_FACTOR_ZERO;
     blend.DestBlendAlpha = BLEND_FACTOR_ONE;
   }
@@ -1186,7 +1263,7 @@ RayTracing::Pass* RayTracing::CompositePass(TEXTURE_FORMAT format, bool add) {
 void RayTracing::DrawDebug(IDeviceContext* context, ITextureView* color, ITextureView* depth,
                            const AmbientOcclusion::Camera& camera, float z_min, float z_max) {
   if (!built_triangles_ || !color || !depth) return;
-  Pass* composite = CompositePass(color->GetDesc().Format, false);
+  Pass* composite = CompositePass(color->GetDesc().Format, Blend::kReplace);
   if (!composite) return;
   const TextureDesc& target = color->GetTexture()->GetDesc();
   if (!ResultTexture(result_, "NativeXRenderer ray tracing debug", target.Width, target.Height,
@@ -1306,7 +1383,7 @@ bool RayTracing::InitializeReflections() {
       reflect_.pso->CreateShaderResourceBinding(&reflect_.srb, true);
     }
   }
-  auto bounce = CreateShader(device_, SHADER_TYPE_COMPUTE, (rays + kBounce + kIncoming + kBounceMain).c_str(),
+  auto bounce = CreateShader(device_, SHADER_TYPE_COMPUTE, (rays + kBounce + kIncoming + kLast + kBounceMain).c_str(),
                              "NativeXRenderer bounced light", true);
   const std::string plain = std::string("#version 450\n") + kReflectCommon;
   auto bounce_blur = CreateShader(device_, SHADER_TYPE_COMPUTE, (plain + kBounceBlur).c_str(),
@@ -1316,8 +1393,8 @@ bool RayTracing::InitializeReflections() {
   if (reflects() && bounce && bounce_blur && bounce_apply) {
     bounce_.pso = CreateCompute(device_, "NativeXRenderer bounced light", bounce,
                                 {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions", "out_surface",
-                                 "last_light", "last_surface"},
-                                {"scene_depth", "scene_color", "last_light", "last_surface"});
+                                 "last_light", "last_surface", "known_surface"},
+                                {"scene_depth", "scene_color", "last_light", "last_surface", "known_surface"});
     bounce_blur_.pso = CreateCompute(device_, "NativeXRenderer bounced light blur", bounce_blur,
                                      {"light", "surfaces", "out_result"}, {"light", "surfaces"});
     bounce_apply_.pso = CreateCompute(device_, "NativeXRenderer bounced light on the view", bounce_apply,
@@ -1330,6 +1407,20 @@ bool RayTracing::InitializeReflections() {
       pass->pso->CreateShaderResourceBinding(&pass->srb, true);
     }
   }
+  auto shadow = CreateShader(device_, SHADER_TYPE_COMPUTE, (rays + kBounce + kIncoming + kLast + kShadow).c_str(),
+                             "NativeXRenderer ray traced shadows", true);
+  if (bounces() && shadow) {
+    shadow_.pso = CreateCompute(device_, "NativeXRenderer ray traced shadows", shadow,
+                                {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions", "out_surface",
+                                 "last_light", "last_surface"},
+                                {"scene_depth", "scene_color", "last_light", "last_surface"});
+    if (shadow_.pso) {
+      SetStatic(shadow_.pso, "RtSeen", seen_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+      SetStatic(shadow_.pso, "RtReflect", reflect_constants_);
+      shadow_.pso->CreateShaderResourceBinding(&shadow_.srb, true);
+    }
+  }
+  if (!shades()) REXLOG_ERROR("[native_x_renderer] the ray traced shadows could not be set up: off");
   if (!bounces()) REXLOG_ERROR("[native_x_renderer] the bounced light could not be set up: off");
   if (!reflects()) {
     REXLOG_ERROR("[native_x_renderer] the floor's reflections could not be set up: off");
@@ -1377,7 +1468,7 @@ void RayTracing::DrawGloss(IDeviceContext* context, ITextureView* depth, uint32_
 
 // D-next-16: the light that bounces, from the view's color, into bounce_light_[0] (the view's size).
 bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constants, ITextureView* color,
-                             ITextureView* depth) {
+                             ITextureView* depth, ITexture* known) {
   const uint32_t width = (constants.size[0] + 1) / 2, height = (constants.size[1] + 1) / 2;
   const bool sized = bounce_history_[0] && bounce_history_[0]->GetDesc().Width == width &&
                      bounce_history_[0]->GetDesc().Height == height;
@@ -1392,10 +1483,6 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   }
   // A view skipped between (F2, a menu) leaves the last one's light behind the times.
   constants.history = sized && bounce_view_ + 1 == constants.views;
-  std::memcpy(constants.last_world, bounce_last_world_.data(), sizeof(constants.last_world));
-  std::memcpy(constants.last_ray, bounce_last_ray_.data(), sizeof(constants.last_ray));
-  std::memcpy(bounce_last_world_.data(), constants.world, sizeof(constants.world));
-  std::memcpy(bounce_last_ray_.data(), constants.ray, sizeof(constants.ray));
   bounce_view_ = constants.views;
   bounce_turn_ ^= 1;
   auto srv = [](ITexture* texture) { return texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE); };
@@ -1415,6 +1502,9 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   Set(bounce_.srb, SHADER_TYPE_COMPUTE, "out_surface", surface->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
   Set(bounce_.srb, SHADER_TYPE_COMPUTE, "last_light", srv(bounce_history_[bounce_turn_ ^ 1]));
   Set(bounce_.srb, SHADER_TYPE_COMPUTE, "last_surface", srv(bounce_surface_[bounce_turn_ ^ 1]));
+  constants.step = known ? 1 : 0;
+  Set(bounce_.srb, SHADER_TYPE_COMPUTE, "known_surface",
+      srv(known ? known : bounce_surface_[bounce_turn_ ^ 1].RawPtr()));
   run(bounce_, light, width, height);
   Set(bounce_blur_.srb, SHADER_TYPE_COMPUTE, "surfaces", srv(surface));
   for (uint32_t pass = 0; pass < 3; ++pass) {
@@ -1430,14 +1520,65 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   return true;
 }
 
+// D-next-17: the shadows from above, into shadow_view_ (the view's size): what its color is multiplied by.
+bool RayTracing::TraceShadows(IDeviceContext* context, ReflectConstants& constants, ITextureView* color,
+                              ITextureView* depth) {
+  const uint32_t width = (constants.size[0] + 1) / 2, height = (constants.size[1] + 1) / 2;
+  const bool sized = shadow_history_[0] && shadow_history_[0]->GetDesc().Width == width &&
+                     shadow_history_[0]->GetDesc().Height == height;
+  constexpr const char* kName = "NativeXRenderer ray traced shadows";
+  for (auto* textures : {&shadow_history_, &shadow_surface_, &shadow_work_}) {
+    for (auto& texture : *textures) {
+      if (!ResultTexture(texture, kName, width, height, TEX_FORMAT_RGBA16_FLOAT)) return false;
+    }
+  }
+  if (!ResultTexture(shadow_view_, kName, constants.size[0], constants.size[1], TEX_FORMAT_RGBA16_FLOAT)) return false;
+  constants.history = sized && shadow_last_ + 1 == constants.views;
+  shadow_last_ = constants.views;
+  shadow_turn_ ^= 1;
+  auto srv = [](ITexture* texture) { return texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE); };
+  auto run = [&](Pass& pass, ITexture* out, uint32_t across, uint32_t down) {
+    Upload(context, reflect_constants_, &constants, sizeof(constants));
+    Set(pass.srb, SHADER_TYPE_COMPUTE, "out_result", out->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+    context->SetPipelineState(pass.pso);
+    context->CommitShaderResources(pass.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->DispatchCompute(DispatchComputeAttribs((across + 7) / 8, (down + 7) / 8, 1));
+  };
+  ITexture* shade = shadow_history_[shadow_turn_];
+  ITexture* surface = shadow_surface_[shadow_turn_];
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "rt_scene", tlas_);
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "scene_color", color);
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "out_surface", surface->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "last_light", srv(shadow_history_[shadow_turn_ ^ 1]));
+  Set(shadow_.srb, SHADER_TYPE_COMPUTE, "last_surface", srv(shadow_surface_[shadow_turn_ ^ 1]));
+  run(shadow_, shade, width, height);
+  Set(bounce_blur_.srb, SHADER_TYPE_COMPUTE, "surfaces", srv(surface));
+  for (uint32_t pass = 0; pass < 2; ++pass) {
+    constants.step = 1u << pass;
+    Set(bounce_blur_.srb, SHADER_TYPE_COMPUTE, "light", srv(pass ? shadow_work_[0].RawPtr() : shade));
+    run(bounce_blur_, shadow_work_[pass], width, height);
+  }
+  constants.step = 0;
+  Set(bounce_apply_.srb, SHADER_TYPE_COMPUTE, "light", srv(shadow_work_[1]));
+  Set(bounce_apply_.srb, SHADER_TYPE_COMPUTE, "surfaces", srv(surface));
+  Set(bounce_apply_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+  Set(bounce_apply_.srb, SHADER_TYPE_COMPUTE, "scene_color", color);
+  run(bounce_apply_, shadow_view_, constants.size[0], constants.size[1]);
+  constants.step = 1;
+  return true;
+}
+
 void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, ITextureView* color_srv,
                                  ITextureView* depth, const AmbientOcclusion::Camera& camera, float z_min,
-                                 float z_max, const Matrix& world, float strength,
-                                 float bounce) {
+                                 float z_max, const Matrix& world, float strength, float bounce,
+                                 float shadows) {
   if (!built_triangles_ || !reflects() || !color || !color_srv || !depth) return;
-  Pass* composite =
-      CompositePass(color->GetDesc().Format, debug_ != Debug::kReflections && debug_ != Debug::kBounce);
-  if (!composite) return;
+  const TEXTURE_FORMAT format = color->GetDesc().Format;
+  Pass* composite = CompositePass(format, debug_reflections() ? Blend::kReplace : Blend::kAdd);
+  Pass* darken = CompositePass(format, debug_reflections() ? Blend::kReplace : Blend::kMultiply);
+  if (!composite || !darken) return;
   const TextureDesc& target = color->GetTexture()->GetDesc();
   for (auto& texture : reflections_) {
     if (!ResultTexture(texture, "NativeXRenderer reflections", target.Width, target.Height, TEX_FORMAT_RGBA16_FLOAT)) {
@@ -1465,6 +1606,11 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   constants.size[1] = target.Height;
   constants.debug = debug_ == Debug::kReflections ? 1 : debug_ == Debug::kBounce ? 2 : 0;
   constants.bounce = bounce;
+  constants.shadows = shadows;
+  std::memcpy(constants.last_world, last_world_.data(), sizeof(constants.last_world));
+  std::memcpy(constants.last_ray, last_ray_.data(), sizeof(constants.last_ray));
+  std::memcpy(last_world_.data(), constants.world, sizeof(constants.world));
+  std::memcpy(last_ray_.data(), constants.ray, sizeof(constants.ray));
   constants.triangles = built_triangles_;
   context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
   Upload(context, reflect_constants_, &constants, sizeof(constants));
@@ -1482,9 +1628,17 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   context->SetPipelineState(reflect_keep_.pso);
   context->CommitShaderResources(reflect_keep_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   context->DispatchCompute(DispatchComputeAttribs((target.Width + 31) / 32, (target.Height + 31) / 32, 1));
-  // Both from the view as the game drew it: neither sees the other.
-  const bool lit = bounce > 0.0f && bounces() && TraceBounce(context, constants, color_srv, depth);
-  if (strength > 0.0f && debug_ != Debug::kBounce) {
+  // All from the view as the game drew it: none sees the others.
+  const bool shaded = shadows > 0.0f && shades() && TraceShadows(context, constants, color_srv, depth);
+  const bool lit = bounce > 0.0f && bounces() &&
+                   TraceBounce(context, constants, color_srv, depth,
+                               shaded ? shadow_surface_[shadow_turn_].RawPtr() : nullptr);
+  // Before what they add: a light that comes from another side is not in the shadow of the ones above.
+  if (shaded && (!debug_reflections() || debug_ == Debug::kShadows)) {
+    Composite(context, *darken, color, shadow_view_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+  }
+  constants.step = 1;
+  if (strength > 0.0f && (!debug_reflections() || debug_ == Debug::kReflections)) {
     DrawGloss(context, depth, target.Width, target.Height);
     Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
@@ -1511,7 +1665,7 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     }
     Composite(context, *composite, color, reflections_[0]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
   }
-  if (lit && debug_ != Debug::kReflections) {
+  if (lit && (!debug_reflections() || debug_ == Debug::kBounce)) {
     Composite(context, *composite, color, bounce_light_[0]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
   }
 }

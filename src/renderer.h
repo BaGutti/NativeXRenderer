@@ -38,6 +38,7 @@ double AspectFactor();
 bool AoRaysReady();
 bool ReflectionsReady();
 bool BouncedLightReady();
+bool RayShadowsReady();
 void SetGameAspectBox(bool on);
 // See native_x_renderer::BeginView and native_x_renderer::EndViewGeometry.
 void BeginView(const float* scene_view_projection);

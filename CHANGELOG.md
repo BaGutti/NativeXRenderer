@@ -43,6 +43,7 @@ that line.
 - `reflections` (experimental, off by default): the 3D view's floor reflects the scene, by rays too (D-next-14), and so
   do shiny clothes, metal and instruments (D-next-15; `Profile::specular_map`).
 - `bounced_light` (experimental, off by default): lit surfaces light the ones beside them, by the same rays (D-next-16).
+- `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-17).
 
 ### Fixed
 
