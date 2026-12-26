@@ -7319,3 +7319,30 @@ the driver uses to destroy a Wayland or X11 swap chain.
 presented after it.
 
 **Results:** exit code 0 in every start since, on Wayland and on X11.
+
+## D-next-12 — The scene rebuilt for ray tracing, seen in a debug view (2026-12-25, BaGutti)
+
+**Question:** can the renderer give a ray the game's scene, with nothing known about the game? Shadows, occlusion and
+reflections by ray tracing all need that first.
+
+**Decision:** `ray_tracing_debug` (off by default, read at startup). At the main view's end each of its depth-writing
+draws runs its own vertex shader again, turned from a vertex shader into a compute shader (`MakePositionComputeShader`)
+that writes positions. They are kept in view space: the clip position with the draw's own projection undone, or the
+view's when the draw's constants show no usable one. All the triangles go into one acceleration structure, rebuilt for
+each view. A compute shader traces one ray per pixel and compares it with the game's depth. With the setting off the
+device is not asked for ray tracing and no draw is kept.
+
+- Draws that blend are included: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
+- The SDK's glslang writes the provisional ray query capability (4471), with which RADV crashed creating the pipeline.
+  `glsl.cpp` writes the final one (4472).
+
+**Results** (GH Warriors of Rock, first quest song, CBGB, 1920x1080, RX 9070 XT, RADV Mesa 26.3.3): 110,000 to 340,000
+triangles a view. In the song 79 to 84 % of the pixels with a surface are hit at the game's depth and 15.6 to 19 %
+farther. In a view of the intro, without the highway, 96 % and none farther; the highway is probably that difference
+(not verified). GPU: about 0.05 ms the positions, 0.5 to 0.8 ms the structure, 0.7 to 0.8 ms the rays. The frame
+interval stayed at 6.06 ms (165 FPS, the display's limit) with it on and off.
+
+**Limits:** alpha-tested triangles are solid to a ray. Only what the game draws for the view is in the scene: nothing
+behind the camera or culled. Draws that sample textures for their vertices are left out. With a view split over two
+frames (D159) the scene is not complete. In the menus most rays stop nearer than the game's depth, not
+looked into. Not tested on Windows, on NVIDIA or Intel, or in another game.

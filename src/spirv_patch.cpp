@@ -438,6 +438,232 @@ std::vector<uint32_t> MakeMotionVertexShader(const uint32_t* words, size_t word_
   return module;
 }
 
+std::vector<uint32_t> MakePositionComputeShader(const uint32_t* words, size_t word_count) {
+  constexpr uint32_t kOpTypeRuntimeArray = 29, kOpVectorShuffle = 79, kOpCompositeExtract = 81, kOpIAdd = 128,
+                     kOpFAdd = 129, kOpFMul = 133, kOpULessThan = 176, kOpBitcastUint = 124;
+  constexpr uint32_t kStorageClassInput = 1, kStorageClassStorageBuffer = 12;
+  constexpr uint32_t kArrayStride = 6, kNonWritable = 24, kBuiltInVertexIndex = 42, kBuiltInGlobalInvocationId = 28;
+  constexpr uint32_t kGLCompute = 5, kLocalSize = 17;
+  if (word_count < kHeaderWords || words[1] < 0x00010400) return {};
+  uint32_t bound = words[3];
+
+  uint32_t main_function = 0, main_type = 0, type_void = 0, type_bool = 0, type_uint = 0, type_float = 0;
+  uint32_t type_vec4 = 0, type_uvec3 = 0, position_struct = 0, position_member = 0, vertex_index = 0, last_set = 0;
+  std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> pointers;  // pointer type -> storage class, pointee
+  std::unordered_map<uint32_t, uint32_t> variables;                      // variable -> pointer type
+  for (size_t i = kHeaderWords; i < word_count;) {
+    uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    if (!count || i + count > word_count) return {};
+    const uint32_t* op = words + i + 1;
+    switch (opcode) {
+      case kOpEntryPoint: main_function = op[1]; break;
+      case kOpTypeVoid: type_void = op[0]; break;
+      case kOpTypeBool: type_bool = op[0]; break;
+      case kOpTypeFloat:
+        if (op[1] == 32) type_float = op[0];
+        break;
+      case kOpTypeInt:
+        if (op[1] == 32 && !op[2]) type_uint = op[0];
+        break;
+      case kOpTypeVector:
+        if (type_float && op[1] == type_float && op[2] == 4) type_vec4 = op[0];
+        if (type_uint && op[1] == type_uint && op[2] == 3) type_uvec3 = op[0];
+        break;
+      case kOpTypePointer: pointers[op[0]] = {op[1], op[2]}; break;
+      case kOpVariable: variables[op[1]] = op[0]; break;
+      case kOpDecorate:
+        if (count >= 4 && op[1] == kDecorationDescriptorSet) last_set = std::max(last_set, op[2]);
+        if (count >= 4 && op[1] == kDecorationBuiltIn && op[2] == kBuiltInVertexIndex) vertex_index = op[0];
+        break;
+      case kOpMemberDecorate:
+        if (count >= 5 && op[2] == kDecorationBuiltIn && op[3] == kBuiltInPosition) {
+          position_struct = op[0];
+          position_member = op[1];
+        }
+        break;
+      case kOpFunction:
+        if (op[1] == main_function) main_type = op[3];
+        break;
+      default: break;
+    }
+    i += count;
+  }
+  uint32_t position_variable = 0, index_type = 0;
+  // The variables between stages and the block types of the outputs: their decorations go.
+  std::unordered_map<uint32_t, bool> undecorated;
+  for (const auto& [variable, type] : variables) {
+    auto pointer = pointers.find(type);
+    if (pointer == pointers.end()) return {};
+    auto [storage_class, pointee] = pointer->second;
+    if (storage_class != kStorageClassInput && storage_class != kStorageClassOutput) continue;
+    undecorated[variable] = true;
+    if (position_struct && pointee == position_struct) {
+      position_variable = variable;
+      undecorated[pointee] = true;
+    }
+    if (variable == vertex_index) index_type = pointee;
+  }
+  if (!main_function || !main_type || !type_void || !type_bool || !type_uint || !type_vec4 || !position_variable ||
+      !vertex_index || !index_type) {
+    return {};
+  }
+
+  std::vector<uint32_t> preamble, debug, processed, annotations, globals, functions;
+  const uint32_t new_main = bound++, invocation = bound++, indices = bound++, positions = bound++, block = bound++;
+  bool in_functions = false;
+  for (size_t i = kHeaderWords; i < word_count;) {
+    uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    const uint32_t* instruction = words + i;
+    const uint32_t* op = instruction + 1;
+    i += count;
+    if (opcode == kOpFunction) in_functions = true;
+    if (in_functions) {
+      functions.insert(functions.end(), instruction, instruction + count);
+      continue;
+    }
+    switch (opcode) {
+      case kOpCapability: case kOpExtension: case kOpExtInstImport: case kOpMemoryModel:
+        preamble.insert(preamble.end(), instruction, instruction + count);
+        break;
+      case kOpEntryPoint: {
+        size_t start = preamble.size();
+        preamble.insert(preamble.end(), instruction, instruction + count);
+        preamble[start + 1] = kGLCompute;
+        preamble[start + 2] = new_main;
+        preamble.insert(preamble.end(), {invocation, indices, positions, block});
+        preamble[start] = (uint32_t(preamble.size() - start) << 16) | kOpEntryPoint;
+        Append(preamble, kOpExecutionMode, {new_main, kLocalSize, 64, 1, 1});
+        break;
+      }
+      case kOpExecutionMode: case kOpExecutionModeId: {
+        // The float controls stay; a vertex shader has no other mode.
+        size_t start = preamble.size();
+        preamble.insert(preamble.end(), instruction, instruction + count);
+        if (preamble[start + 1] == main_function) preamble[start + 1] = new_main;
+        break;
+      }
+      case kOpSourceContinued: case kOpSource: case kOpSourceExtension: case kOpName: case kOpMemberName:
+      case kOpString:
+        debug.insert(debug.end(), instruction, instruction + count);
+        break;
+      case kOpModuleProcessed:
+        processed.insert(processed.end(), instruction, instruction + count);
+        break;
+      case kOpDecorate: case kOpMemberDecorate: case kOpDecorationGroup: case kOpGroupDecorate:
+      case kOpGroupMemberDecorate: case kOpDecorateId: case kOpDecorateString: case kOpMemberDecorateString:
+        if (!undecorated.count(op[0])) annotations.insert(annotations.end(), instruction, instruction + count);
+        break;
+      case kOpTypePointer: case kOpVariable: {
+        size_t start = globals.size();
+        globals.insert(globals.end(), instruction, instruction + count);
+        uint32_t& storage_class = globals[start + (opcode == kOpTypePointer ? 2 : 3)];
+        if (storage_class == kStorageClassInput || storage_class == kStorageClassOutput) {
+          storage_class = kStorageClassPrivate;
+        }
+        break;
+      }
+      default:
+        globals.insert(globals.end(), instruction, instruction + count);
+        break;
+    }
+  }
+
+  const uint32_t set = last_set + 1;
+  if (!type_uvec3) {
+    type_uvec3 = bound++;
+    Append(globals, kOpTypeVector, {type_uvec3, type_uint, 3});
+  }
+  const uint32_t array_uint = bound++, array_vec4 = bound++, struct_indices = bound++, struct_positions = bound++,
+                 struct_draw = bound++, pointer_indices = bound++, pointer_positions = bound++, pointer_draw = bound++,
+                 pointer_invocation = bound++, pointer_uint = bound++, pointer_vec4 = bound++, pointer_member = bound++,
+                 pointer_member_vec4 = bound++, pointer_private_vec4 = bound++;
+  uint32_t constants[4];
+  for (uint32_t i = 0; i < 4; ++i) {
+    constants[i] = bound++;
+    Append(globals, kOpConstant, {type_uint, constants[i], i});
+  }
+  const uint32_t constant_position = bound++;
+  Append(globals, kOpConstant, {type_uint, constant_position, position_member});
+  AppendName(debug, struct_indices, "RtIndices");
+  AppendName(debug, indices, "RtIndices");
+  AppendName(debug, struct_positions, "RtPositions");
+  AppendName(debug, positions, "RtPositions");
+  AppendName(debug, struct_draw, "RtDraw");
+  AppendName(debug, block, "RtDraw");
+  Append(annotations, kOpDecorate, {invocation, kDecorationBuiltIn, kBuiltInGlobalInvocationId});
+  Append(annotations, kOpDecorate, {array_uint, kArrayStride, 4});
+  Append(annotations, kOpDecorate, {array_vec4, kArrayStride, 16});
+  for (uint32_t type : {struct_indices, struct_positions, struct_draw}) {
+    Append(annotations, kOpDecorate, {type, kDecorationBlock});
+    Append(annotations, kOpMemberDecorate, {type, 0, kDecorationOffset, 0});
+  }
+  Append(annotations, kOpMemberDecorate, {struct_indices, 0, kNonWritable});
+  Append(annotations, kOpMemberDecorate, {struct_draw, 1, kDecorationOffset, 4});
+  Append(annotations, kOpMemberDecorate, {struct_draw, 2, kDecorationOffset, 16});
+  Append(annotations, kOpMemberDecorate, {struct_draw, 3, kDecorationOffset, 32});
+  uint32_t binding = 0;
+  for (uint32_t variable : {indices, positions, block}) {
+    Append(annotations, kOpDecorate, {variable, kDecorationDescriptorSet, set});
+    Append(annotations, kOpDecorate, {variable, kDecorationBinding, binding++});
+  }
+  Append(globals, kOpTypeRuntimeArray, {array_uint, type_uint});
+  Append(globals, kOpTypeRuntimeArray, {array_vec4, type_vec4});
+  Append(globals, kOpTypeStruct, {struct_indices, array_uint});
+  Append(globals, kOpTypeStruct, {struct_positions, array_vec4});
+  Append(globals, kOpTypeStruct, {struct_draw, type_uint, type_uint, type_vec4, type_vec4});
+  Append(globals, kOpTypePointer, {pointer_indices, kStorageClassStorageBuffer, struct_indices});
+  Append(globals, kOpTypePointer, {pointer_positions, kStorageClassStorageBuffer, struct_positions});
+  Append(globals, kOpTypePointer, {pointer_draw, kStorageClassUniform, struct_draw});
+  Append(globals, kOpTypePointer, {pointer_invocation, kStorageClassInput, type_uvec3});
+  Append(globals, kOpTypePointer, {pointer_uint, kStorageClassStorageBuffer, type_uint});
+  Append(globals, kOpTypePointer, {pointer_vec4, kStorageClassStorageBuffer, type_vec4});
+  Append(globals, kOpTypePointer, {pointer_member, kStorageClassUniform, type_uint});
+  Append(globals, kOpTypePointer, {pointer_member_vec4, kStorageClassUniform, type_vec4});
+  Append(globals, kOpTypePointer, {pointer_private_vec4, kStorageClassPrivate, type_vec4});
+  Append(globals, kOpVariable, {pointer_invocation, invocation, kStorageClassInput});
+  Append(globals, kOpVariable, {pointer_indices, indices, kStorageClassStorageBuffer});
+  Append(globals, kOpVariable, {pointer_positions, positions, kStorageClassStorageBuffer});
+  Append(globals, kOpVariable, {pointer_draw, block, kStorageClassUniform});
+
+  auto emit = [&](uint32_t opcode, uint32_t type, std::initializer_list<uint32_t> operands) {
+    uint32_t result = bound++;
+    functions.push_back((uint32_t(operands.size() + 3) << 16) | opcode);
+    functions.insert(functions.end(), {type, result});
+    functions.insert(functions.end(), operands);
+    return result;
+  };
+  Append(functions, kOpFunction, {type_void, new_main, 0 /* FunctionControlMaskNone */, main_type});
+  Append(functions, kOpLabel, {bound++});
+  const uint32_t id = emit(kOpCompositeExtract, type_uint, {emit(kOpLoad, type_uvec3, {invocation}), 0});
+  const uint32_t first = emit(kOpLoad, type_uint, {emit(kOpAccessChain, pointer_member, {block, constants[0]})});
+  const uint32_t last = emit(kOpLoad, type_uint, {emit(kOpAccessChain, pointer_member, {block, constants[1]})});
+  // The last group's invocations past the last vertex make the last one again.
+  const uint32_t wanted = emit(kOpIAdd, type_uint, {first, id});
+  const uint32_t at = emit(kOpSelect, type_uint, {emit(kOpULessThan, type_bool, {wanted, last}), wanted, last});
+  uint32_t index = emit(kOpLoad, type_uint, {emit(kOpAccessChain, pointer_uint, {indices, constants[0], at})});
+  if (index_type != type_uint) index = emit(kOpBitcastUint, index_type, {index});
+  Append(functions, kOpStore, {vertex_index, index});
+  emit(kOpFunctionCall, type_void, {main_function});
+  const uint32_t clip =
+      emit(kOpLoad, type_vec4, {emit(kOpAccessChain, pointer_private_vec4, {position_variable, constant_position})});
+  const uint32_t clip_scale =
+      emit(kOpLoad, type_vec4, {emit(kOpAccessChain, pointer_member_vec4, {block, constants[2]})});
+  const uint32_t w_scale = emit(kOpLoad, type_vec4, {emit(kOpAccessChain, pointer_member_vec4, {block, constants[3]})});
+  const uint32_t w = emit(kOpVectorShuffle, type_vec4, {clip, clip, 3, 3, 3, 3});
+  const uint32_t view = emit(kOpFAdd, type_vec4, {emit(kOpFMul, type_vec4, {clip, clip_scale}),
+                                                  emit(kOpFMul, type_vec4, {w, w_scale})});
+  Append(functions, kOpStore, {emit(kOpAccessChain, pointer_vec4, {positions, constants[0], at}), view});
+  Append(functions, kOpReturn, {});
+  Append(functions, kOpFunctionEnd, {});
+
+  std::vector<uint32_t> module(words, words + kHeaderWords);
+  module[3] = bound;
+  for (const std::vector<uint32_t>* section : {&preamble, &debug, &processed, &annotations, &globals, &functions}) {
+    module.insert(module.end(), section->begin(), section->end());
+  }
+  return module;
+}
+
 namespace {
 
 // More of the specification, for the specialization (D146).

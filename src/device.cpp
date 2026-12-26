@@ -7,6 +7,7 @@
 #include "nvidia_profile.h"
 #include "pipeline_crash.h"
 #include "queries.h"
+#include "ray_tracing.h"
 
 #include <rex/gpu/graphics_system.h>
 #include <rex/logging/log_category.h>
@@ -425,6 +426,10 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
   // (a level, a new effect), and the game's own threads need the CPU.
   create_info.Features.AsyncShaderCompilation = DEVICE_FEATURE_STATE_OPTIONAL;
   if (half_precision) create_info.Features.ShaderFloat16 = DEVICE_FEATURE_STATE_OPTIONAL;
+  // D-next-12: only when asked for, so that nothing changes in the device without it.
+  if (RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()) != RayTracing::Debug::kOff) {
+    create_info.Features.RayTracing = DEVICE_FEATURE_STATE_OPTIONAL;
+  }
   create_info.NumAsyncShaderCompilationThreads = compile_threads ? compile_threads : 4;
   // D130: no render pass or framebuffer objects; DiligentCore begins and ends rendering itself (vkCmdBeginRendering).
   if (GetSettings().dynamic_rendering.Get()) {

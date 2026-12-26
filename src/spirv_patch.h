@@ -47,6 +47,14 @@ bool NamePositionally(std::vector<uint32_t>& module, uint32_t set, const std::st
 std::vector<uint32_t> MakeMotionVertexShader(const uint32_t* words, size_t word_count, uint32_t previous_location,
                                              uint32_t current_location);
 
+// The vertex shader of a translated guest vertex shader as a compute shader that keeps positions (D-next-12): its
+// inputs and outputs become private variables, and one invocation runs it for one vertex. Resources of its own, in a
+// descriptor set after the module's: the storage buffers RtIndices (uint[], gl_VertexIndex of each vertex) and
+// RtPositions (vec4[]), and the uniform block RtDraw { uint first, last; vec4 clip_scale, w_scale; } (std140).
+// Invocation i, for the vertices from `first` to `last`: RtPositions[first + i] = clip * clip_scale + clip.wwww *
+// w_scale. Returns an empty vector for a module this cannot patch.
+std::vector<uint32_t> MakePositionComputeShader(const uint32_t* words, size_t word_count);
+
 // D146: the 32-bit words of the uniform block whose variable is named `variable` that the module loads (OpLoad of a
 // 32-bit scalar or vector through access chains with constant indices) and that lie whole within one of
 // `byte_ranges` ([first, end) byte offsets in the block): their dword indices, sorted, each once. Empty if there are

@@ -1,0 +1,137 @@
+// NativeXRenderer - the main 3D view's scene in a ray tracing acceleration structure (internal, D-next-12).
+//
+// A game's draws give no scene: only vertex shaders, their constants and guest memory. Each draw's own translated
+// vertex shader is run again as a compute shader (spirv::MakePositionComputeShader), whatever it does (bones, morphs),
+// and its clip space positions are taken back to view space with the draw's own projection. All of a view's triangles
+// go into one bottom level structure, built again for every view, so nothing has to be recognized from one frame to
+// the next. The space is the view's: the camera at the origin, x right, y up, z the view's depth (clip w).
+//
+// This is the first stage: a debug view only, to see whether the scene is whole. A ray per pixel is compared with the
+// game's depth.
+
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "BottomLevelAS.h"
+#include "Buffer.h"
+#include "BufferView.h"
+#include "DeviceContext.h"
+#include "PipelineState.h"
+#include "RefCntAutoPtr.hpp"
+#include "RenderDevice.h"
+#include "Shader.h"
+#include "ShaderResourceBinding.h"
+#include "Texture.h"
+#include "TextureView.h"
+#include "TopLevelAS.h"
+
+#include "ao.h"
+
+namespace native_x_renderer {
+
+class RayTracing {
+ public:
+  enum class Debug { kOff, kDistance, kNormals, kMatch };
+  static Debug ParseDebug(std::string_view name);
+
+  // A vertex shader's compute pipeline, compiled by DiligentCore's threads.
+  struct VertexPipeline {
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> float_constants;
+    bool ready = false, failed = false;
+  };
+  struct Draw {
+    VertexPipeline* pipeline = nullptr;
+    Diligent::IBuffer* index_buffer = nullptr;  // null: not indexed
+    uint64_t index_offset = 0;
+    bool index_16bit = false, strip = false, restart = false;
+    uint32_t vertex_count = 0;
+    float view_scale[2] = {};  // view x and y from clip x and y: the tangents of the projection's half fields of view,
+    // 0 for the view's own
+    size_t data = 0;  // in View::data: the float, system, bool/loop and fetch constants
+    uint32_t float_size = 0;
+  };
+  // A view's draws with their constants.
+  struct View {
+    std::vector<Draw> draws;
+    std::vector<uint8_t> data;
+    uint32_t triangles = 0;
+  };
+  // Why a depth-writing draw of the view is not in the scene.
+  enum Skip : uint32_t { kSkipPrimitive, kSkipTextures, kSkipCamera, kSkipShader, kSkipFull, kSkipCount };
+
+  bool Initialize(Diligent::IRenderDevice* device, Debug debug);
+  bool active() const { return debug_ != Debug::kOff; }
+
+  // The renderer's thread: a view's draws, collected.
+  void SetBuffers(Diligent::IBufferView* shared_memory, uint32_t system_size, uint32_t bool_loop_size,
+                  uint32_t fetch_size);
+  VertexPipeline* PipelineFor(Diligent::IShader* shader, uint32_t float_size);
+  void Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch);
+  void Skipped(Skip why) { ++skipped_[why]; }
+  void Clear();
+  // The view's draws, `camera` its projection.
+  std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera);
+
+  // The thread that records: the positions, the structures, the debug view into `color`.
+  void MakePositions(Diligent::IDeviceContext* context, const View& view);
+  void Build(Diligent::IDeviceContext* context);
+  void DrawDebug(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
+                 const AmbientOcclusion::Camera& camera, float z_min, float z_max);
+
+  // For the log, since the last call.
+  std::string TakeStats();
+
+ private:
+  struct Pass {
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+  };
+  bool Reserve(uint32_t triangles);
+  Pass* CompositePass(Diligent::TEXTURE_FORMAT format);
+  void ReadCounters(Diligent::IDeviceContext* context);
+
+  Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
+  Debug debug_ = Debug::kOff;
+  bool failed_ = false;  // the recording thread's
+
+  // The renderer's thread.
+  Diligent::IBufferView* shared_memory_ = nullptr;
+  std::array<uint32_t, 3> sizes_{};  // system, bool/loop, fetch
+  std::array<Diligent::RefCntAutoPtr<Diligent::IBuffer>, 3> constants_;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> draw_constants_;
+  std::unordered_map<Diligent::IShader*, std::unique_ptr<VertexPipeline>> pipelines_;
+  std::shared_ptr<View> view_ = std::make_shared<View>();
+  std::array<uint32_t, kSkipCount> skipped_{};
+  uint64_t views_ = 0, draws_ = 0, triangles_ = 0;
+
+  // The recording thread.
+  Pass expand_;
+  std::map<Diligent::IBuffer*, Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> expand_srbs_;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> expand_constants_, no_indices_;
+  uint32_t capacity_ = 0, built_triangles_ = 0;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> indices_, positions_, scratch_, instances_;
+  Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS> blas_;
+  Diligent::RefCntAutoPtr<Diligent::ITopLevelAS> tlas_;
+  Pass trace_;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> trace_constants_, counters_;
+  static constexpr uint32_t kReadbacks = 8;  // frames the counters are read late
+  static constexpr uint32_t kCounters = 8;
+  std::array<Diligent::RefCntAutoPtr<Diligent::IBuffer>, kReadbacks> readbacks_;
+  uint32_t traces_ = 0;
+  std::array<uint32_t, kCounters> last_counters_{};
+  std::array<std::atomic<uint64_t>, kCounters> pixels_{};
+  Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
+  std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;
+};
+
+}  // namespace native_x_renderer

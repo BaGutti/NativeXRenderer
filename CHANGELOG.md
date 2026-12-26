@@ -37,6 +37,8 @@ that line.
 
 - **Linux** (D-next-9), with the SDK's SDL window on X11 or Wayland. Nothing changes for a game on Windows. DLSS and FSR
   3.1 are not built there. The first three changes are Parker Rowe's.
+- `ray_tracing_debug` (experimental, off by default): the main view's scene rebuilt for ray tracing, seen in place of
+  the view (D-next-12).
 
 ### Fixed
 

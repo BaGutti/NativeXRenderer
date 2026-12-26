@@ -16,7 +16,7 @@ namespace native_x_renderer {
 enum class GlslStage { kVertex, kPixel, kCompute };
 
 // Compiles a #version 450 GLSL shader with Vulkan semantics to SPIR-V 1.3. Logs the errors and returns
-// an empty vector on failure.
-std::vector<uint32_t> CompileGlsl(GlslStage stage, std::string_view source, const char* name);
+// an empty vector on failure. With `ray_query` (D-next-12) to SPIR-V 1.4, which GL_EXT_ray_query needs.
+std::vector<uint32_t> CompileGlsl(GlslStage stage, std::string_view source, const char* name, bool ray_query = false);
 
 }  // namespace native_x_renderer

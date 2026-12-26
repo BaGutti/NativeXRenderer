@@ -35,6 +35,7 @@
 #include "ao.h"
 #include "motion.h"
 #include "pipelines.h"
+#include "ray_tracing.h"
 #include "scale.h"
 #include "state.h"
 #include "textures.h"
@@ -158,6 +159,10 @@ class DrawPath {
   // writes depth with a perspective matrix that is a camera a game draws with (AmbientOcclusion::CameraFromMatrix; the
   // view's first draw may be a backdrop's or a quad's). False until one is found in the view.
   void SetViewCameraWanted(bool on) { view_camera_wanted_ = on; }
+  // Guest memory's mirror ready to be read outside a draw.
+  void PrepareMemoryForRead();
+  // D-next-12: the main view's draws that write depth are added to this scene (null: none).
+  void SetRayTracing(RayTracing* scene) { ray_tracing_ = scene; }
   bool view_camera(AmbientOcclusion::Camera& camera, float& z_min, float& z_max) const {
     if (!view_camera_found_) return false;
     camera = view_camera_;
@@ -292,6 +297,12 @@ class DrawPath {
                                            rex::gpu::SPIRVShader& pixel_shader, uint64_t pixel_modification);
   // Keeps a draw that moved for DrawObjectMotion (D48).
   struct MotionDraw;
+  // D-next-12: this draw into the ray tracing's scene.
+  void AddToScene(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
+                  const rex::gpu::PrimitiveProcessor::ProcessingResult& primitives, Diligent::IBuffer* index_buffer,
+                  uint64_t index_offset, Diligent::VALUE_TYPE index_type);
+  RayTracing* ray_tracing_ = nullptr;
+  bool ray_tracing_buffers_set_ = false;
   void KeepMotionDraw(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                       const PipelineState& state, const uint8_t* previous_constants,
                       const Diligent::Viewport& viewport, const Diligent::Rect& scissor,

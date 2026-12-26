@@ -5,12 +5,25 @@
 
 #include "guest_memory.h"
 #include "internal.h"
+#include "ray_tracing.h"
+#include "settings.h"
 
 #include <rex/logging/log_category.h>
 
 namespace native_x_renderer {
 
 using namespace Diligent;
+
+namespace {
+
+// D-next-12: the ray tracing reads the index buffers in a compute shader.
+void ReadableByShaders(BufferDesc& desc) {
+  if (RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()) == RayTracing::Debug::kOff) return;
+  desc.BindFlags |= BIND_SHADER_RESOURCE;
+  desc.Mode = BUFFER_MODE_RAW;
+}
+
+}  // namespace
 
 Primitives::Primitives(const rg::RegisterFile& registers, GuestMemory& guest_memory, IRenderDevice* device,
                        RecordQueue& queue)
@@ -32,6 +45,7 @@ bool Primitives::Initialize() {
   desc.Size = kConvertedBufferSize;
   desc.Usage = USAGE_DEFAULT;
   desc.BindFlags = BIND_INDEX_BUFFER;
+  ReadableByShaders(desc);
   device_->CreateBuffer(desc, nullptr, &converted_);
   arena_ = std::make_unique<uint8_t[]>(kConvertedBufferSize);
   return converted_ != nullptr;
@@ -45,6 +59,7 @@ bool Primitives::InitializeBuiltinIndexBuffer(size_t size_bytes, std::function<v
   desc.Size = size_bytes;
   desc.Usage = USAGE_IMMUTABLE;
   desc.BindFlags = BIND_INDEX_BUFFER;
+  ReadableByShaders(desc);
   BufferData initial{data.data(), size_bytes};
   device_->CreateBuffer(desc, &initial, &builtin_);
   return builtin_ != nullptr;

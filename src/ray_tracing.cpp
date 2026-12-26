@@ -1,0 +1,644 @@
+// NativeXRenderer - see ray_tracing.h.
+
+#include "ray_tracing.h"
+
+#include "glsl.h"
+
+#include <rex/logging/log_category.h>
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <string>
+#include <utility>
+
+namespace native_x_renderer {
+
+using namespace Diligent;
+
+namespace {
+
+// The triangles of the first structure; it grows by doubling up to the limit.
+constexpr uint32_t kFirstCapacity = 256 * 1024;
+constexpr uint32_t kMaxTriangles = 4 * 1024 * 1024;
+constexpr const char* kGeometry = "scene";
+
+struct ExpandConstants {
+  uint32_t index_offset, triangle_count, first_vertex, flags;
+};
+constexpr uint32_t kIndexed = 1, kIndex16 = 2, kStrip = 4, kRestart = 8;
+
+// As the block MakePositionComputeShader declares.
+struct DrawConstants {
+  uint32_t first, last, pad[2];
+  float clip_scale[4];  // view = clip * clip_scale + clip.wwww * w_scale
+  float w_scale[4];
+};
+
+struct TraceConstants {
+  float ray[4];           // tangents of the half fields of view, near plane, far plane
+  float depth_unpack[4];  // as the ambient occlusion's
+  uint32_t size[2], mode, pad;
+};
+
+// A draw's triangles as a plain list of the values the vertex shader takes as gl_VertexIndex. A strip's triangle across
+// a restart has its first index three times: no area.
+constexpr char kExpand[] = R"(#version 450
+layout(local_size_x = 64) in;
+layout(std140, binding = 0) uniform RtExpand { uint index_offset, triangle_count, first_vertex, flags; };
+layout(std430, binding = 1) readonly buffer RtSource { uint source[]; };
+layout(std430, binding = 2) writeonly buffer RtIndices { uint indices[]; };
+uint Index(uint i) {
+  if ((flags & 1u) == 0u) return i;
+  if ((flags & 2u) == 0u) return source[(index_offset >> 2) + i];
+  uint at = (index_offset >> 1) + i;
+  return (source[at >> 1] >> ((at & 1u) * 16u)) & 0xFFFFu;
+}
+void main() {
+  uint t = gl_GlobalInvocationID.x;
+  if (t >= triangle_count) return;
+  uvec3 at = (flags & 4u) != 0u ? uvec3(t, t + 1u + (t & 1u), t + 2u - (t & 1u)) : uvec3(0u, 1u, 2u) + t * 3u;
+  uvec3 v = uvec3(Index(at.x), Index(at.y), Index(at.z));
+  uint reset = (flags & 2u) != 0u ? 0xFFFFu : 0xFFFFFFFFu;
+  if ((flags & 8u) != 0u && any(equal(v, uvec3(reset)))) v = uvec3(0u);
+  uint first = first_vertex + t * 3u;
+  indices[first] = v.x;
+  indices[first + 1u] = v.y;
+  indices[first + 2u] = v.z;
+}
+)";
+
+// A ray through every pixel against the game's depth. The counters: 0 pixels with a surface in the game's depth, 1 of
+// them hit at its depth (within 2 % or 2 cm), 2 hit nearer, 3 hit farther, 4 missed; 5 background pixels, 6 of them
+// hit.
+constexpr char kTrace[] = R"(#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std140, binding = 0) uniform RtTrace { vec4 ray; vec4 depth_unpack; uvec2 size; uint mode; uint pad; };
+layout(binding = 1) uniform accelerationStructureEXT rt_scene;
+layout(binding = 2) uniform sampler2D scene_depth;
+layout(rgba8, binding = 3) uniform writeonly image2D out_result;
+layout(std430, binding = 4) readonly buffer RtPositions { vec4 positions[]; };
+layout(std430, binding = 5) buffer RtCounters { uint counters[8]; };
+void main() {
+  uvec2 pixel = gl_GlobalInvocationID.xy;
+  if (any(greaterThanEqual(pixel, size))) return;
+  vec2 ndc = (vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+  float d = (texelFetch(scene_depth, ivec2(pixel), 0).x - depth_unpack.z) * depth_unpack.w;
+  float game = depth_unpack.x / (depth_unpack.y - d);
+  bool background = !(game > 0.0 && game < ray.w * 0.999);
+  // z = 1: the distance along the ray is the view's depth.
+  vec3 direction = vec3(ndc * ray.xy, 1.0);
+  rayQueryEXT query;
+  rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), ray.z, direction, ray.w);
+  while (rayQueryProceedEXT(query)) {}
+  bool hit = rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT;
+  float t = hit ? rayQueryGetIntersectionTEXT(query, true) : 0.0;
+  float tolerance = max(game * 0.02, 0.02);
+  uint kind = background ? (hit ? 6u : 5u) : !hit ? 4u : abs(t - game) <= tolerance ? 1u : t < game ? 2u : 3u;
+  atomicAdd(counters[kind], 1u);
+  if (kind == 6u) atomicAdd(counters[5], 1u);
+  if (!background) atomicAdd(counters[0], 1u);
+  vec3 normal = vec3(0.0);
+  if (hit) {
+    uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
+    vec3 a = positions[first].xyz, b = positions[first + 1u].xyz, c = positions[first + 2u].xyz;
+    normal = normalize(cross(b - a, c - a));
+    if (dot(normal, direction) > 0.0) normal = -normal;
+  }
+  vec3 color = vec3(0.0);
+  if (mode == 1u) {
+    color = hit ? vec3(exp2(-t * 0.1)) : vec3(0.0, 0.0, 0.2);
+  } else if (mode == 2u) {
+    color = hit ? normal * vec3(0.5, 0.5, -0.5) + 0.5 : vec3(0.0);
+  } else {
+    float light = hit ? 0.35 + 0.65 * abs(normal.z) : 1.0;
+    // Green: the same surface. Red: the ray stops nearer. Blue: farther. Magenta: missed.
+    // Yellow: the game drew nothing.
+    vec3 colors[7] = vec3[7](vec3(0.0), vec3(0.2, 0.8, 0.3), vec3(1.0, 0.1, 0.1), vec3(0.1, 0.3, 1.0),
+                             vec3(1.0, 0.0, 1.0), vec3(0.0), vec3(0.8, 0.8, 0.1));
+    color = colors[kind] * light;
+  }
+  imageStore(out_result, ivec2(pixel), vec4(color, 1.0));
+}
+)";
+
+constexpr char kCompositeVS[] = R"(#version 450
+void main() {
+  vec2 uv = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
+  gl_Position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+)";
+constexpr char kCompositePS[] = R"(#version 450
+layout(binding = 0) uniform sampler2D rt_result;
+layout(location = 0) out vec4 color;
+void main() { color = texelFetch(rt_result, ivec2(gl_FragCoord.xy), 0); }
+)";
+
+RefCntAutoPtr<IShader> CreateShader(IRenderDevice* device, SHADER_TYPE type, const char* source, const char* name,
+                                    bool ray_query = false) {
+  RefCntAutoPtr<IShader> shader;
+  GlslStage stage = type == SHADER_TYPE_COMPUTE  ? GlslStage::kCompute
+                    : type == SHADER_TYPE_VERTEX ? GlslStage::kVertex
+                                                 : GlslStage::kPixel;
+  std::vector<uint32_t> spirv = CompileGlsl(stage, source, name, ray_query);
+  if (spirv.empty()) return shader;
+  ShaderCreateInfo info;
+  info.Desc.Name = name;
+  info.Desc.ShaderType = type;
+  info.Desc.UseCombinedTextureSamplers = true;
+  info.ByteCode = spirv.data();
+  info.ByteCodeSize = spirv.size() * sizeof(uint32_t);
+  device->CreateShader(info, &shader);
+  return shader;
+}
+
+void Set(IShaderResourceBinding* srb, SHADER_TYPE stage, const char* name, IDeviceObject* object) {
+  if (auto* variable = srb->GetVariableByName(stage, name)) variable->Set(object);
+}
+void SetStatic(IPipelineState* pso, const char* name, IDeviceObject* object) {
+  if (auto* variable = pso->GetStaticVariableByName(SHADER_TYPE_COMPUTE, name)) variable->Set(object);
+}
+
+RefCntAutoPtr<IBuffer> CreateUniforms(IRenderDevice* device, const char* name, uint64_t size) {
+  BufferDesc desc;
+  desc.Name = name;
+  desc.Size = size;
+  desc.Usage = USAGE_DYNAMIC;
+  desc.BindFlags = BIND_UNIFORM_BUFFER;
+  desc.CPUAccessFlags = CPU_ACCESS_WRITE;
+  RefCntAutoPtr<IBuffer> buffer;
+  device->CreateBuffer(desc, nullptr, &buffer);
+  return buffer;
+}
+
+void Upload(IDeviceContext* context, IBuffer* buffer, const void* data, size_t size) {
+  void* mapped = nullptr;
+  context->MapBuffer(buffer, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
+  if (!mapped) return;
+  std::memcpy(mapped, data, size);
+  context->UnmapBuffer(buffer, MAP_WRITE);
+}
+
+RefCntAutoPtr<IPipelineState> CreateCompute(IRenderDevice* device, const char* name, IShader* shader,
+                                            std::initializer_list<const char*> dynamic, const char* sampled = nullptr,
+                                            PSO_CREATE_FLAGS flags = PSO_CREATE_FLAG_NONE) {
+  ComputePipelineStateCreateInfo info;
+  info.PSODesc.Name = name;
+  info.PSODesc.PipelineType = PIPELINE_TYPE_COMPUTE;
+  info.pCS = shader;
+  info.Flags = flags;
+  std::vector<ShaderResourceVariableDesc> variables;
+  for (const char* variable : dynamic) {
+    variables.push_back({SHADER_TYPE_COMPUTE, variable, SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+  }
+  info.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+  info.PSODesc.ResourceLayout.Variables = variables.data();
+  info.PSODesc.ResourceLayout.NumVariables = uint32_t(variables.size());
+  SamplerDesc point;
+  point.MinFilter = point.MagFilter = point.MipFilter = FILTER_TYPE_POINT;
+  ImmutableSamplerDesc sampler{SHADER_TYPE_COMPUTE, sampled, point};
+  if (sampled) {
+    info.PSODesc.ResourceLayout.ImmutableSamplers = &sampler;
+    info.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
+  }
+  RefCntAutoPtr<IPipelineState> pso;
+  device->CreateComputePipelineState(info, &pso);
+  return pso;
+}
+
+}  // namespace
+
+RayTracing::Debug RayTracing::ParseDebug(std::string_view name) {
+  if (name.empty() || name == "off") return Debug::kOff;
+  if (name == "distance") return Debug::kDistance;
+  if (name == "normals") return Debug::kNormals;
+  if (name == "match") return Debug::kMatch;
+  REXLOG_WARN("[native_x_renderer] native_x_renderer_ray_tracing_debug \"{}\" unknown: off", name);
+  return Debug::kOff;
+}
+
+bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
+  if (debug == Debug::kOff) return true;
+  if (device->GetDeviceInfo().Features.RayTracing != DEVICE_FEATURE_STATE_ENABLED ||
+      !(device->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING)) {
+    REXLOG_WARN("[native_x_renderer] ray tracing: the graphics card or its driver has no ray queries: off");
+    return false;
+  }
+  device_ = device;
+  expand_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing indices constants", sizeof(ExpandConstants));
+  draw_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing draw constants", sizeof(DrawConstants));
+  trace_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing constants", sizeof(TraceConstants));
+  BufferDesc desc;
+  desc.Name = "NativeXRenderer ray tracing counters";
+  desc.Size = kCounters * 4;
+  desc.BindFlags = BIND_UNORDERED_ACCESS | BIND_SHADER_RESOURCE;
+  desc.Mode = BUFFER_MODE_RAW;
+  const uint32_t zeros[kCounters] = {};
+  BufferData initial{zeros, sizeof(zeros)};
+  device->CreateBuffer(desc, &initial, &counters_);
+  desc.Name = "NativeXRenderer ray tracing no indices";
+  device->CreateBuffer(desc, &initial, &no_indices_);
+  desc.Name = "NativeXRenderer ray tracing counters read back";
+  desc.Usage = USAGE_STAGING;
+  desc.BindFlags = BIND_NONE;
+  desc.Mode = BUFFER_MODE_UNDEFINED;
+  desc.CPUAccessFlags = CPU_ACCESS_READ;
+  for (auto& readback : readbacks_) device->CreateBuffer(desc, nullptr, &readback);
+
+  auto expand = CreateShader(device, SHADER_TYPE_COMPUTE, kExpand, "NativeXRenderer ray tracing indices");
+  auto trace = CreateShader(device, SHADER_TYPE_COMPUTE, kTrace, "NativeXRenderer ray tracing debug", true);
+  if (!expand || !trace || !expand_constants_ || !draw_constants_ || !trace_constants_ || !counters_ ||
+      !no_indices_ || !readbacks_.back()) {
+    REXLOG_ERROR("[native_x_renderer] ray tracing could not be set up: off");
+    return false;
+  }
+  expand_.pso = CreateCompute(device, "NativeXRenderer ray tracing indices", expand, {"RtSource", "RtIndices"});
+  trace_.pso = CreateCompute(device, "NativeXRenderer ray tracing debug", trace,
+                             {"rt_scene", "scene_depth", "out_result", "RtPositions"}, "scene_depth");
+  if (!expand_.pso || !trace_.pso) {
+    REXLOG_ERROR("[native_x_renderer] ray tracing: no pipelines: off");
+    return false;
+  }
+  SetStatic(expand_.pso, "RtExpand", expand_constants_);
+  SetStatic(trace_.pso, "RtTrace", trace_constants_);
+  SetStatic(trace_.pso, "RtCounters", counters_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+  trace_.pso->CreateShaderResourceBinding(&trace_.srb, true);
+  if (!trace_.srb) return false;
+  debug_ = debug;
+  static const char* const kNames[] = {"off", "the rays' distance", "the triangles' normals",
+                                       "the rays against the game's depth"};
+  REXLOG_INFO("[native_x_renderer] ray tracing (D-next-12): the main 3D view's scene in an acceleration structure, "
+              "built for every view; debug view: {}",
+              kNames[int(debug)]);
+  return true;
+}
+
+void RayTracing::SetBuffers(IBufferView* shared_memory, uint32_t system_size, uint32_t bool_loop_size,
+                            uint32_t fetch_size) {
+  shared_memory_ = shared_memory;
+  sizes_ = {system_size, bool_loop_size, fetch_size};
+  static const char* const kNames[] = {"NativeXRenderer ray tracing system constants",
+                                       "NativeXRenderer ray tracing bool/loop constants",
+                                       "NativeXRenderer ray tracing fetch constants"};
+  for (size_t i = 0; i < constants_.size(); ++i) constants_[i] = CreateUniforms(device_, kNames[i], sizes_[i]);
+}
+
+RayTracing::VertexPipeline* RayTracing::PipelineFor(IShader* shader, uint32_t float_size) {
+  auto [it, added] = pipelines_.try_emplace(shader);
+  if (added) {
+    it->second = std::make_unique<VertexPipeline>();
+    VertexPipeline& p = *it->second;
+    p.float_constants =
+        CreateUniforms(device_, "NativeXRenderer ray tracing float constants", std::max(float_size, 16u));
+    p.pso = CreateCompute(device_, shader->GetDesc().Name, shader, {"RtIndices", "RtPositions"}, nullptr,
+                          PSO_CREATE_FLAG_ASYNCHRONOUS);
+    p.failed = !p.pso || !p.float_constants;
+  }
+  VertexPipeline& p = *it->second;
+  if (p.failed) return nullptr;
+  if (p.ready) return &p;
+  PIPELINE_STATE_STATUS status = p.pso->GetStatus();
+  if (status == PIPELINE_STATE_STATUS_COMPILING) return nullptr;
+  if (status == PIPELINE_STATE_STATUS_READY) {
+    SetStatic(p.pso, "XeSharedMemory", shared_memory_);
+    SetStatic(p.pso, "XeSystemConstants", constants_[0]);
+    SetStatic(p.pso, "XeBoolLoopConstants", constants_[1]);
+    SetStatic(p.pso, "XeFetchConstants", constants_[2]);
+    SetStatic(p.pso, "XeFloatConstants", p.float_constants);
+    SetStatic(p.pso, "RtDraw", draw_constants_);
+    p.pso->CreateShaderResourceBinding(&p.srb, true);
+  }
+  p.ready = p.srb != nullptr;
+  p.failed = !p.ready;
+  if (p.failed) REXLOG_ERROR("[native_x_renderer] ray tracing: {}: no pipeline", shader->GetDesc().Name);
+  return p.ready ? &p : nullptr;
+}
+
+void RayTracing::Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch) {
+  const uint32_t triangles = draw.strip ? (draw.vertex_count < 3 ? 0 : draw.vertex_count - 2) : draw.vertex_count / 3;
+  if (!triangles) return;
+  if (view_->triangles + triangles > kMaxTriangles) return Skipped(kSkipFull);
+  draw.data = view_->data.size();
+  auto append = [this](const void* data, size_t size) {
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    view_->data.insert(view_->data.end(), bytes, bytes + size);
+  };
+  append(floats, draw.float_size);
+  append(system, sizes_[0]);
+  append(bool_loop, sizes_[1]);
+  append(fetch, sizes_[2]);
+  view_->triangles += triangles;
+  view_->draws.push_back(draw);
+}
+
+void RayTracing::Clear() {
+  view_->draws.clear();
+  view_->data.clear();
+  view_->triangles = 0;
+}
+
+std::shared_ptr<const RayTracing::View> RayTracing::Take(const AmbientOcclusion::Camera& camera) {
+  std::shared_ptr<View> view = std::exchange(view_, std::make_shared<View>());
+  for (Draw& draw : view->draws) {
+    if (draw.view_scale[0] > 0.0f) continue;
+    draw.view_scale[0] = camera.tan_half_fov_x;
+    draw.view_scale[1] = camera.tan_half_fov_y;
+  }
+  view_->draws.reserve(view->draws.size());
+  view_->data.reserve(view->data.size());
+  ++views_;
+  draws_ += view->draws.size();
+  triangles_ += view->triangles;
+  return view;
+}
+
+bool RayTracing::Reserve(uint32_t triangles) {
+  if (triangles <= capacity_) return true;
+  uint32_t capacity = std::max(capacity_, kFirstCapacity);
+  while (capacity < triangles) capacity *= 2;
+  capacity_ = 0;
+  auto create = [this](RefCntAutoPtr<IBuffer>& buffer, const char* name, uint64_t size, BIND_FLAGS flags) {
+    buffer.Release();
+    BufferDesc desc;
+    desc.Name = name;
+    desc.Size = size;
+    desc.BindFlags = flags;
+    if (flags & BIND_SHADER_RESOURCE) desc.Mode = BUFFER_MODE_RAW;
+    device_->CreateBuffer(desc, nullptr, &buffer);
+    return buffer != nullptr;
+  };
+  blas_.Release();
+  tlas_.Release();
+  BLASTriangleDesc triangle_desc;
+  triangle_desc.GeometryName = kGeometry;
+  triangle_desc.MaxVertexCount = capacity * 3;
+  triangle_desc.VertexValueType = VT_FLOAT32;
+  triangle_desc.VertexComponentCount = 3;
+  triangle_desc.MaxPrimitiveCount = capacity;
+  BottomLevelASDesc blas;
+  blas.Name = "NativeXRenderer ray tracing scene";
+  blas.Flags = RAYTRACING_BUILD_AS_PREFER_FAST_BUILD;
+  blas.pTriangles = &triangle_desc;
+  blas.TriangleCount = 1;
+  device_->CreateBLAS(blas, &blas_);
+  TopLevelASDesc tlas;
+  tlas.Name = "NativeXRenderer ray tracing instances";
+  tlas.MaxInstanceCount = 1;
+  tlas.Flags = RAYTRACING_BUILD_AS_PREFER_FAST_BUILD;
+  device_->CreateTLAS(tlas, &tlas_);
+  const uint64_t vertices = uint64_t(capacity) * 3;
+  if (!blas_ || !tlas_ ||
+      !create(indices_, "NativeXRenderer ray tracing indices", vertices * 4,
+              BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS) ||
+      !create(positions_, "NativeXRenderer ray tracing positions", vertices * 16,
+              BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS | BIND_RAY_TRACING) ||
+      !create(scratch_, "NativeXRenderer ray tracing scratch",
+              std::max(blas_->GetScratchBufferSizes().Build, tlas_->GetScratchBufferSizes().Build),
+              BIND_RAY_TRACING) ||
+      !create(instances_, "NativeXRenderer ray tracing instance data", TLAS_INSTANCE_DATA_SIZE, BIND_RAY_TRACING)) {
+    REXLOG_ERROR("[native_x_renderer] ray tracing: no memory for a scene of {} triangles: off", capacity);
+    return false;
+  }
+  capacity_ = capacity;
+  REXLOG_INFO("[native_x_renderer] ray tracing: room for {} triangles: positions {} MB, indices {} MB, scratch {} MB",
+              capacity, vertices * 16 >> 20, vertices * 4 >> 20, scratch_->GetDesc().Size >> 20);
+  return true;
+}
+
+void RayTracing::MakePositions(IDeviceContext* context, const View& view) {
+  built_triangles_ = 0;
+  if (failed_ || view.draws.empty()) return;
+  if (!Reserve(view.triangles)) {
+    failed_ = true;
+    return;
+  }
+  context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+  // The states are set once here, so that the dispatches run without a barrier between them: each writes its own part.
+  std::vector<StateTransitionDesc> barriers;
+  barriers.push_back({indices_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_UNORDERED_ACCESS,
+                      STATE_TRANSITION_FLAG_UPDATE_STATE});
+  barriers.push_back({no_indices_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE,
+                      STATE_TRANSITION_FLAG_UPDATE_STATE});
+  for (const Draw& draw : view.draws) {
+    IBuffer* source = draw.index_buffer ? draw.index_buffer : no_indices_.RawPtr();
+    auto& srb = expand_srbs_[source];
+    if (!srb) {
+      expand_.pso->CreateShaderResourceBinding(&srb, true);
+      Set(srb, SHADER_TYPE_COMPUTE, "RtSource", source->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+    }
+    bool listed = !draw.index_buffer || (source->GetState() & RESOURCE_STATE_SHADER_RESOURCE);
+    for (const StateTransitionDesc& barrier : barriers) listed = listed || barrier.pResource == source;
+    if (!listed) {
+      barriers.push_back({source, RESOURCE_STATE_UNKNOWN,
+                          RESOURCE_STATE_SHADER_RESOURCE | RESOURCE_STATE_INDEX_BUFFER,
+                          STATE_TRANSITION_FLAG_UPDATE_STATE});
+    }
+  }
+  context->TransitionResourceStates(uint32_t(barriers.size()), barriers.data());
+  context->SetPipelineState(expand_.pso);
+  uint32_t first = 0;
+  for (const Draw& draw : view.draws) {
+    const uint32_t triangles = draw.strip ? draw.vertex_count - 2 : draw.vertex_count / 3;
+    ExpandConstants constants{uint32_t(draw.index_offset), triangles, first,
+                              (draw.index_buffer ? kIndexed : 0) | (draw.index_16bit ? kIndex16 : 0) |
+                                  (draw.strip ? kStrip : 0) | (draw.restart ? kRestart : 0)};
+    first += triangles * 3;
+    Upload(context, expand_constants_, &constants, sizeof(constants));
+    IShaderResourceBinding* srb = expand_srbs_[draw.index_buffer ? draw.index_buffer : no_indices_.RawPtr()];
+    Set(srb, SHADER_TYPE_COMPUTE, "RtIndices", indices_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    context->DispatchCompute(DispatchComputeAttribs((triangles + 63) / 64, 1, 1));
+  }
+
+  StateTransitionDesc ready[] = {
+      {indices_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE, STATE_TRANSITION_FLAG_UPDATE_STATE},
+      {positions_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_UNORDERED_ACCESS, STATE_TRANSITION_FLAG_UPDATE_STATE}};
+  context->TransitionResourceStates(2, ready);
+  first = 0;
+  for (const Draw& draw : view.draws) {
+    const uint32_t vertices = (draw.strip ? draw.vertex_count - 2 : draw.vertex_count / 3) * 3;
+    DrawConstants constants{first, first + vertices - 1, {},
+                            {draw.view_scale[0], draw.view_scale[1], 0.0f, 0.0f},
+                            {0.0f, 0.0f, 1.0f, 1.0f}};
+    first += vertices;
+    const uint8_t* data = view.data.data() + draw.data;
+    if (draw.float_size) Upload(context, draw.pipeline->float_constants, data, draw.float_size);
+    data += draw.float_size;
+    for (size_t i = 0; i < constants_.size(); ++i) {
+      Upload(context, constants_[i], data, sizes_[i]);
+      data += sizes_[i];
+    }
+    Upload(context, draw_constants_, &constants, sizeof(constants));
+    IShaderResourceBinding* srb = draw.pipeline->srb;
+    Set(srb, SHADER_TYPE_COMPUTE, "RtIndices", indices_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+    Set(srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    context->SetPipelineState(draw.pipeline->pso);
+    context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    context->DispatchCompute(DispatchComputeAttribs((vertices + 63) / 64, 1, 1));
+  }
+  built_triangles_ = view.triangles;
+}
+
+void RayTracing::Build(IDeviceContext* context) {
+  if (!built_triangles_) return;
+  BLASBuildTriangleData triangles;
+  triangles.GeometryName = kGeometry;
+  triangles.pVertexBuffer = positions_;
+  triangles.VertexStride = 16;
+  triangles.VertexCount = built_triangles_ * 3;
+  triangles.VertexValueType = VT_FLOAT32;
+  triangles.VertexComponentCount = 3;
+  triangles.PrimitiveCount = built_triangles_;
+  triangles.Flags = RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+  BuildBLASAttribs blas;
+  blas.pBLAS = blas_;
+  blas.BLASTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  blas.GeometryTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  blas.pTriangleData = &triangles;
+  blas.TriangleDataCount = 1;
+  blas.pScratchBuffer = scratch_;
+  blas.ScratchBufferTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  context->BuildBLAS(blas);
+  TLASBuildInstanceData instance;
+  instance.InstanceName = kGeometry;
+  instance.pBLAS = blas_;
+  instance.Flags = RAYTRACING_INSTANCE_TRIANGLE_FACING_CULL_DISABLE | RAYTRACING_INSTANCE_FORCE_OPAQUE;
+  BuildTLASAttribs tlas;
+  tlas.pTLAS = tlas_;
+  tlas.TLASTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  tlas.BLASTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  tlas.pInstances = &instance;
+  tlas.InstanceCount = 1;
+  tlas.pInstanceBuffer = instances_;
+  tlas.InstanceBufferTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  tlas.pScratchBuffer = scratch_;
+  tlas.ScratchBufferTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+  context->BuildTLAS(tlas);
+}
+
+RayTracing::Pass* RayTracing::CompositePass(TEXTURE_FORMAT format) {
+  auto [it, added] = composite_.try_emplace(format);
+  Pass& pass = it->second;
+  if (!added) return pass.srb ? &pass : nullptr;
+  auto vs = CreateShader(device_, SHADER_TYPE_VERTEX, kCompositeVS, "NativeXRenderer ray tracing debug VS");
+  auto ps = CreateShader(device_, SHADER_TYPE_PIXEL, kCompositePS, "NativeXRenderer ray tracing debug PS");
+  if (!vs || !ps) return nullptr;
+  GraphicsPipelineStateCreateInfo info;
+  info.PSODesc.Name = "NativeXRenderer ray tracing debug composite";
+  info.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
+  info.GraphicsPipeline.NumRenderTargets = 1;
+  info.GraphicsPipeline.RTVFormats[0] = format;
+  info.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
+  info.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+  info.pVS = vs;
+  info.pPS = ps;
+  SamplerDesc point;
+  point.MinFilter = point.MagFilter = point.MipFilter = FILTER_TYPE_POINT;
+  ImmutableSamplerDesc sampler{SHADER_TYPE_PIXEL, "rt_result", point};
+  info.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+  info.PSODesc.ResourceLayout.ImmutableSamplers = &sampler;
+  info.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
+  device_->CreateGraphicsPipelineState(info, &pass.pso);
+  if (pass.pso) pass.pso->CreateShaderResourceBinding(&pass.srb, true);
+  return pass.srb ? &pass : nullptr;
+}
+
+void RayTracing::DrawDebug(IDeviceContext* context, ITextureView* color, ITextureView* depth,
+                           const AmbientOcclusion::Camera& camera, float z_min, float z_max) {
+  if (!built_triangles_ || !color || !depth) return;
+  Pass* composite = CompositePass(color->GetDesc().Format);
+  if (!composite) return;
+  const TextureDesc& target = color->GetTexture()->GetDesc();
+  if (!result_ || result_->GetDesc().Width != target.Width || result_->GetDesc().Height != target.Height) {
+    result_.Release();
+    TextureDesc desc;
+    desc.Name = "NativeXRenderer ray tracing debug";
+    desc.Type = RESOURCE_DIM_TEX_2D;
+    desc.Width = target.Width;
+    desc.Height = target.Height;
+    desc.Format = TEX_FORMAT_RGBA8_UNORM;
+    desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
+    device_->CreateTexture(desc, nullptr, &result_);
+    if (!result_) return;
+  }
+  TraceConstants constants{};
+  constants.ray[0] = camera.tan_half_fov_x;
+  constants.ray[1] = camera.tan_half_fov_y;
+  constants.ray[2] = camera.near_plane;
+  constants.ray[3] = std::min(camera.far_plane, 1e6f);
+  constants.depth_unpack[0] = camera.linearize_mul;
+  constants.depth_unpack[1] = camera.linearize_add;
+  constants.depth_unpack[2] = z_min;
+  constants.depth_unpack[3] = z_max != z_min ? 1.0f / (z_max - z_min) : 1.0f;
+  constants.size[0] = target.Width;
+  constants.size[1] = target.Height;
+  constants.mode = uint32_t(debug_);
+  Upload(context, trace_constants_, &constants, sizeof(constants));
+  context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+  Set(trace_.srb, SHADER_TYPE_COMPUTE, "rt_scene", tlas_);
+  Set(trace_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+  Set(trace_.srb, SHADER_TYPE_COMPUTE, "out_result", result_->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+  Set(trace_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  context->SetPipelineState(trace_.pso);
+  context->CommitShaderResources(trace_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->DispatchCompute(DispatchComputeAttribs((target.Width + 7) / 8, (target.Height + 7) / 8, 1));
+  ReadCounters(context);
+
+  context->SetRenderTargets(1, &color, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  Viewport viewport;
+  viewport.Width = float(target.Width);
+  viewport.Height = float(target.Height);
+  viewport.MaxDepth = 1.0f;
+  context->SetViewports(1, &viewport, 0, 0);
+  Set(composite->srb, SHADER_TYPE_PIXEL, "rt_result", result_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+  context->SetPipelineState(composite->pso);
+  context->CommitShaderResources(composite->srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  DrawAttribs draw;
+  draw.NumVertices = 3;
+  context->Draw(draw);
+  context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+}
+
+// The counters only grow (32 bits, wrapping): what a trace added is the difference from the one read before it.
+void RayTracing::ReadCounters(IDeviceContext* context) {
+  IBuffer* readback = readbacks_[traces_ % kReadbacks];
+  if (traces_ >= kReadbacks) {
+    void* mapped = nullptr;
+    context->MapBuffer(readback, MAP_READ, MAP_FLAG_DO_NOT_WAIT, mapped);
+    if (mapped) {
+      const auto* values = static_cast<const uint32_t*>(mapped);
+      for (uint32_t i = 0; i < kCounters; ++i) {
+        pixels_[i].fetch_add(values[i] - last_counters_[i], std::memory_order_relaxed);
+        last_counters_[i] = values[i];
+      }
+      context->UnmapBuffer(readback, MAP_READ);
+    }
+  }
+  context->CopyBuffer(counters_, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, readback, 0, kCounters * 4,
+                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  ++traces_;
+}
+
+std::string RayTracing::TakeStats() {
+  std::array<uint64_t, kCounters> pixels;
+  for (uint32_t i = 0; i < kCounters; ++i) pixels[i] = pixels_[i].exchange(0, std::memory_order_relaxed);
+  const double views = std::max(1.0, double(views_));
+  const double surface = std::max(1.0, double(pixels[0])), background = std::max(1.0, double(pixels[5]));
+  std::string text = std::format(
+      "{} views, {:.0f} draws and {:.0f} triangles each; of the pixels with a surface {:.2f} % hit at its depth, "
+      "{:.2f} % nearer, {:.2f} % farther, {:.2f} % missed; of the background's {:.2f} % hit; depth-writing draws left "
+      "out a view: {:.1f} not triangles, {:.1f} that sample textures for their vertices, {:.1f} without "
+      "constants, {:.1f} whose shader is not ready or not possible, {:.1f} with the scene full",
+      views_, double(draws_) / views, double(triangles_) / views, 100.0 * double(pixels[1]) / surface,
+      100.0 * double(pixels[2]) / surface, 100.0 * double(pixels[3]) / surface, 100.0 * double(pixels[4]) / surface,
+      100.0 * double(pixels[6]) / background, skipped_[kSkipPrimitive] / views,
+      skipped_[kSkipTextures] / views, skipped_[kSkipCamera] / views, skipped_[kSkipShader] / views,
+      skipped_[kSkipFull] / views);
+  views_ = draws_ = triangles_ = 0;
+  skipped_ = {};
+  return text;
+}
+
+}  // namespace native_x_renderer

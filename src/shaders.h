@@ -75,6 +75,10 @@ class ShaderCache {
   static constexpr uint32_t kMotionPreviousLocation = 30, kMotionCurrentLocation = 31;
   Diligent::IShader* GetMotionShader(rex::gpu::SPIRVShader& shader, uint64_t modification, bool& pending);
 
+  // The same for the ray tracing's compute shader that keeps a vertex shader's positions (D-next-12,
+  // spirv::MakePositionComputeShader).
+  Diligent::IShader* GetPositionShader(rex::gpu::SPIRVShader& shader, uint64_t modification, bool& pending);
+
   // D146: a pixel shader translation specialized to what a draw decides in the system constants per texture and per
   // state: the flags, the textures at the render scale, the textures' signs and swizzles. The translations read them
   // at run time and decode every texture component both ways (unsigned and signed views); fixed, the driver drops
@@ -116,7 +120,7 @@ class ShaderCache {
     // D146: a pixel translation's specializable words (SpecializableWords), written by the worker before state.
     std::vector<uint32_t> specializable;
   };
-  enum class JobKind : uint8_t { kTranslate, kMotion, kSpecialize };
+  enum class JobKind : uint8_t { kTranslate, kMotion, kSpecialize, kPosition };
   struct Job {
     rex::gpu::Shader::Translation* translation;
     HostShader* host;
@@ -130,6 +134,7 @@ class ShaderCache {
   void Worker();
   void Translate(rex::gpu::SPIRVShaderTranslator& translator, const Job& job);
   void MakeMotionShader(const Job& job);
+  void MakePositionShader(const Job& job);
   void MakeSpecializedShader(const Job& job);
   // The translation's SPIR-V as its host shader takes it: an OpSource (D18), the textures named by their place (D131).
   std::vector<uint32_t> HostModule(const rex::gpu::Shader::Translation& translation) const;
@@ -150,6 +155,7 @@ class ShaderCache {
   // By translation. Render thread only; a worker writes the HostShader of its job.
   std::unordered_map<const rex::gpu::Shader::Translation*, std::unique_ptr<HostShader>> host_shaders_;
   std::unordered_map<const rex::gpu::Shader::Translation*, std::unique_ptr<HostShader>> motion_shaders_;
+  std::unordered_map<const rex::gpu::Shader::Translation*, std::unique_ptr<HostShader>> position_shaders_;
   // D146: by translation, then by the hash of the specialized words' values.
   std::unordered_map<const rex::gpu::Shader::Translation*,
                      std::unordered_map<uint64_t, std::unique_ptr<HostShader>>>

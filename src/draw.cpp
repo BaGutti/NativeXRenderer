@@ -1077,7 +1077,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     uint8_t* out = map.data();
     const rg::Shader::ConstantRegisterMap& constants = shader->GetConstantRegisterMap();
     uint32_t first = stage ? rg::XE_GPU_REG_SHADER_CONSTANT_256_X : rg::XE_GPU_REG_SHADER_CONSTANT_000_X;
-    bool keep = !stage && (object_motion_on_ || camera_vote_on_);
+    bool keep = !stage && (object_motion_on_ || camera_vote_on_ || ray_tracing_);
     // A constant that holds the size of a resolved texture the shader samples, as the game wrote it for the guest
     // texture: its host size instead (D93).
     uint32_t sized_constant = UINT32_MAX;
@@ -1425,6 +1425,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       scene_start_z_[0] = viewport_info.z_min;
       scene_start_z_[1] = viewport_info.z_max;
       view_camera_found_ = false;
+      if (ray_tracing_ && !scene_testing_depth_) ray_tracing_->Clear();
     }
   }
   // D178: the ambient occlusion's camera, from the first draw of the view that has one.
@@ -1519,6 +1520,11 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     queue.Push([attribs](IDeviceContext* context) { context->Draw(attribs); });
   }
 
+  // D-next-12: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
+  if (ray_tracing_ && !waiting_for_scene_ && output_sized && state.depth_write) {
+    AddToScene(*vertex_shader, vertex_modification.value, primitives, index_buffer, index_offset, index_type);
+  }
+
   // Object motion (D48): the main view's draws that write depth, matched with the last frame's; those that
   // moved are kept to draw their motion. A vertex shader that samples textures is left to the camera's
   // motion (the motion pipeline binds none). The camera vote (D118): each matched draw with a perspective matrix in
@@ -1562,6 +1568,55 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     }
   }
   return true;
+}
+
+void DrawPath::PrepareMemoryForRead() { memory_->PrepareForRead(); }
+
+void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modification,
+                          const rg::PrimitiveProcessor::ProcessingResult& primitives, IBuffer* index_buffer,
+                          uint64_t index_offset, VALUE_TYPE index_type) {
+  const bool strip = primitives.host_primitive_type == xenos::PrimitiveType::kTriangleStrip;
+  if ((!strip && primitives.host_primitive_type != xenos::PrimitiveType::kTriangleList) ||
+      primitives.host_vertex_shader_type != rg::Shader::HostVertexShaderType::kVertex) {
+    return ray_tracing_->Skipped(RayTracing::kSkipPrimitive);
+  }
+  if (!vertex_shader.GetTextureBindingsAfterTranslation().empty()) {
+    return ray_tracing_->Skipped(RayTracing::kSkipTextures);
+  }
+  uint32_t matrix = 0;
+  bool transposed = false;
+  AmbientOcclusion::Camera camera;
+  // The projection is the draw's own, or the view's when its constants show none that a game draws a scene with (GH
+  // Warriors of Rock's venues: the first match among their lights' constants is not one).
+  if (vertex_registers_.empty()) return ray_tracing_->Skipped(RayTracing::kSkipCamera);
+  if (!CameraVote::FindMatrix(vertex_constants_.data(), vertex_registers_.data(), uint32_t(vertex_registers_.size()),
+                              matrix, transposed) ||
+      !AmbientOcclusion::CameraFromMatrix(CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed),
+                                          camera)) {
+    camera.tan_half_fov_x = camera.tan_half_fov_y = 0.0f;  // RayTracing::Take gives it the view's
+  }
+  if (!ray_tracing_buffers_set_) {
+    ray_tracing_buffers_set_ = true;
+    ray_tracing_->SetBuffers(memory_->view(), sizeof(system_constants_), kBoolLoopConstantsSize, kFetchConstantsSize);
+  }
+  bool pending = false;
+  IShader* shader = shaders_->GetPositionShader(vertex_shader, vertex_modification, pending);
+  RayTracing::Draw draw;
+  draw.float_size = uint32_t(vertex_constants_.size());
+  draw.pipeline = shader ? ray_tracing_->PipelineFor(shader, draw.float_size) : nullptr;
+  if (!draw.pipeline) return ray_tracing_->Skipped(RayTracing::kSkipShader);
+  draw.index_buffer = index_buffer;
+  draw.index_offset = index_offset;
+  draw.index_16bit = index_type == VT_UINT16;
+  draw.strip = strip;
+  draw.restart = primitives.host_primitive_reset_enabled;
+  draw.vertex_count = primitives.host_draw_vertex_count;
+  draw.view_scale[0] = camera.tan_half_fov_x;
+  draw.view_scale[1] = camera.tan_half_fov_y;
+  const rg::RegisterFile& regs = *registers_;
+  ray_tracing_->Add(draw, vertex_constants_.data(), &system_constants_,
+                    &regs[rg::XE_GPU_REG_SHADER_CONSTANT_BOOL_000_031],
+                    &regs[rg::XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0]);
 }
 
 void DrawPath::KeepMotionDraw(rg::SPIRVShader& vertex_shader, uint64_t vertex_modification, const PipelineState& state,
@@ -1928,6 +1983,7 @@ void DrawPath::EndFrame(bool view_continues) {
   if (!view_continues) object_motion_.EndFrame();
   motion_draws_.clear();
   motion_data_.clear();
+  if (ray_tracing_) ray_tracing_->Clear();  // the same: their indices go with the frame (D-next-12)
   // Every 600 frames, the pipelines not drawn in the last 600 let go of their textures (D55), now that the
   // motion draws, which commit the bindings of the frame's draws again, are done.
   uint64_t frame = device_->frames_expected();

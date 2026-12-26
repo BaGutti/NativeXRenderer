@@ -30,6 +30,7 @@
 #include "gamma.h"
 #include "overlay.h"
 #include "queries.h"
+#include "ray_tracing.h"
 #include "scaling.h"
 #include "internal.h"
 #include "machine.h"
@@ -120,6 +121,7 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
+RayTracing g_ray_tracing;  // D-next-12
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -449,7 +451,8 @@ class FrameTimer {
 class PassTimer {
  public:
   enum Kind : uint8_t {
-    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion
+    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
+    kRayPositions, kRayBuild, kRayTrace
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -495,7 +498,8 @@ class PassTimer {
     if (it != keys_.end()) return it->second;
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
-                                         "ambient occlusion"};
+                                         "ambient occlusion", "ray tracing positions",
+                                         "ray tracing structures", "ray tracing debug view"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1175,7 +1179,7 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetAspectBox(g_aspect_box);
   // The main view's draws: their targets kept for the upscaler, and jittered (a view found from the draws only after a
   // frame whose view reached the upscale point, D119). D174's spatial filter keeps the targets, without jitter.
-  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_view_lod_bias != 0.0f);
+  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_ray_tracing.active() || g_view_lod_bias != 0.0f);
   // D159's log: a draw of a second frame while its view is awaited.
   const bool awaiting_pair_view = g_pair_views && g_pair_continues && !g_scene_view && !g_auto_view_done;
   bool jitter = scene && g_temporal && (!g_auto_views || g_auto_upscaled_last_frame);
@@ -1192,9 +1196,11 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetObjectMotion(g_object_motion);
   // D174 and the ambient occlusion (D178): the view found from the draws needs their vertex constants, which the vote
   // keeps (it offers nothing without jitter).
-  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_view_lod_bias != 0.0f) && g_auto_views));
+  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_ray_tracing.active() || g_view_lod_bias != 0.0f) &&
+                                           g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
-  g_draw->SetViewCameraWanted(g_ao && g_auto_views);
+  g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active()) && g_auto_views);
+  g_draw->SetRayTracing(g_ray_tracing.active() && !g_view_ended ? &g_ray_tracing : nullptr);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
     copies[i] = {c.copies[i].address, c.data.data() + c.copies[i].offset, c.copies[i].size};
@@ -2092,6 +2098,37 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
+// D-next-12: the main 3D view's scene in the acceleration structures, and the debug view in the view's place.
+void ApplyRayTracing() {
+  HostTarget* color = g_scene_color;
+  HostTarget* depth = g_scene_depth;
+  AmbientOcclusion::Camera camera;
+  float z_min = 0.0f, z_max = 1.0f;
+  if (!color || !depth || !color->view || !depth->srv || color->samples != 1 || depth->samples != 1 ||
+      color->width != depth->width || color->height != depth->height || !g_draw ||
+      !AmbientOcclusionCamera(camera, z_min, z_max)) {
+    g_ray_tracing.Clear();
+    return;
+  }
+  std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera);
+  g_draw->PrepareMemoryForRead();
+  {
+    PassScope pass(PassTimer::kRayPositions);
+    Record([scene](IDeviceContext* context) { g_ray_tracing.MakePositions(context, *scene); });
+  }
+  {
+    PassScope pass(PassTimer::kRayBuild);
+    Record([](IDeviceContext* context) { g_ray_tracing.Build(context); });
+  }
+  {
+    PassScope pass(PassTimer::kRayTrace);
+    Record([view = color->view, srv = depth->srv, camera, z_min, z_max](IDeviceContext* context) {
+      g_ray_tracing.DrawDebug(context, view, srv, camera, z_min, z_max);
+    });
+  }
+  g_draw->TargetsChanged();
+}
+
 // The main 3D view's end: DLSS or FSR 3.1 on its color and depth, before the game's post-processing reads them.
 void UpscaleScene() {
   if (!g_scene_view) return;
@@ -2111,6 +2148,7 @@ void UpscaleScene() {
   }
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
+  if (g_ray_tracing.active()) ApplyRayTracing();
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
   g_ao_copies_in_view = 0;
@@ -3241,6 +3279,18 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         }
       }
     }
+    // D-next-12: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
+    if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()); debug != RayTracing::Debug::kOff) {
+      std::string views = GetSettings().views.Get();
+      bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
+      if (!hooks && !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] ray tracing: the game marks no views and its profile names no upscale point "
+                    "(D119): off");
+      } else if (g_ray_tracing.Initialize(device->device(), debug) && !hooks && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
+      }
+    }
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
     {
       float bias = float(GetSettings().texture_lod_bias.Get());
@@ -3834,6 +3884,10 @@ void ExecuteFrameEnd(const Command& c) {
                   std::exchange(g_ao_untested_copies, 0u), std::exchange(g_ao_untested_left, 0u),
                   std::exchange(g_ao_applied_at_copy, 0u), std::exchange(g_ao_end_skipped, 0u),
                   std::exchange(g_ao_end_after_copy, 0u));
+    }
+    if (g_ray_tracing.active()) {
+      REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-12): {}", frame,
+                  g_ray_tracing.TakeStats());
     }
     if (g_spatial) {
       REXLOG_INFO("[native_x_renderer] renderer: frame {}: the 3D view scaled up on its own (D174) {} times in {} "

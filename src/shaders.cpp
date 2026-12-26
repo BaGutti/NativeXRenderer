@@ -237,6 +237,22 @@ IShader* ShaderCache::GetMotionShader(rg::SPIRVShader& shader, uint64_t modifica
   return state == kReady ? it->second->shader.RawPtr() : nullptr;
 }
 
+IShader* ShaderCache::GetPositionShader(rg::SPIRVShader& shader, uint64_t modification, bool& pending) {
+  pending = false;
+  rg::Shader::Translation* translation = shader.GetOrCreateTranslation(modification);
+  auto host = host_shaders_.find(translation);
+  if (host == host_shaders_.end() || host->second->state.load(std::memory_order_acquire) != kReady) return nullptr;
+  auto it = position_shaders_.find(translation);
+  if (it == position_shaders_.end()) {
+    // The translation is finished (its host shader is ready): the worker only reads its SPIR-V.
+    it = position_shaders_.emplace(translation, std::make_unique<HostShader>()).first;
+    Queue({translation, it->second.get(), JobKind::kPosition});
+  }
+  uint32_t state = it->second->state.load(std::memory_order_acquire);
+  pending = state == kPending;
+  return state == kReady ? it->second->shader.RawPtr() : nullptr;
+}
+
 void ShaderCache::Worker() {
   rg::SPIRVShaderTranslator translator(features_, true, true, false);
   ConfigureScale(translator);
@@ -254,6 +270,7 @@ void ShaderCache::Worker() {
     auto start = std::chrono::steady_clock::now();
     switch (job.kind) {
       case JobKind::kMotion: MakeMotionShader(job); break;
+      case JobKind::kPosition: MakePositionShader(job); break;
       case JobKind::kSpecialize: MakeSpecializedShader(job); break;
       default: Translate(translator, job); break;
     }
@@ -371,6 +388,35 @@ void ShaderCache::MakeMotionShader(const Job& job) {
   ShaderCreateInfo create_info;
   create_info.Desc.Name = name.c_str();
   create_info.Desc.ShaderType = SHADER_TYPE_VERTEX;
+  create_info.Desc.UseCombinedTextureSamplers = false;
+  create_info.EntryPoint = "main";
+  create_info.ByteCode = spirv.data();
+  create_info.ByteCodeSize = spirv.size() * 4;
+  device_->CreateShader(create_info, &job.host->shader);
+  if (!job.host->shader) {
+    REXLOG_ERROR("[native_x_renderer] {}: DiligentCore did not accept the SPIR-V ({} bytes)", name, spirv.size() * 4);
+    return finish(kFailed);
+  }
+  finish(kReady);
+}
+
+// On a worker thread: a finished vertex translation as the compute shader that keeps its positions (D-next-12).
+void ShaderCache::MakePositionShader(const Job& job) {
+  const rg::Shader::Translation* translation = job.translation;
+  auto finish = [&](uint32_t state) { job.host->state.store(state, std::memory_order_release); };
+  const std::vector<uint8_t>& binary = translation->GetTranslatedBinary();
+  std::vector<uint32_t> module =
+      spirv::MakePositionComputeShader(reinterpret_cast<const uint32_t*>(binary.data()), binary.size() / 4);
+  std::string name = "Positions VS " + std::to_string(translation->GetShader().GetUcodeDataHash()) + " mod " +
+                     std::to_string(translation->GetModification());
+  if (module.empty()) {
+    REXLOG_WARN("[native_x_renderer] {}: no compute shader for the ray tracing; its draws are not in the scene", name);
+    return finish(kFailed);
+  }
+  std::vector<uint32_t> spirv = spirv::PrepareForDiligent(module.data(), module.size());
+  ShaderCreateInfo create_info;
+  create_info.Desc.Name = name.c_str();
+  create_info.Desc.ShaderType = SHADER_TYPE_COMPUTE;
   create_info.Desc.UseCombinedTextureSamplers = false;
   create_info.EntryPoint = "main";
   create_info.ByteCode = spirv.data();

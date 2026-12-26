@@ -78,6 +78,6 @@ shipped configuration:
 **Diagnostics.** For bring-up and measurement; any release may change them:
 
 `trace`, `trace_interval`, `trace_dump_frames`, `trace_dump_at`, `verify`, `verify_frames`, `verify_at`, `draw_log`,
-`dlss_log`, `texture_log`, `texture_dump`, `ao_debug`, `gpu_passes`, `record_delay`.
+`dlss_log`, `texture_log`, `texture_dump`, `ao_debug`, `ray_tracing_debug`, `gpu_passes`, `record_delay`.
 
 A new setting is listed here in the same pull request that adds it.
