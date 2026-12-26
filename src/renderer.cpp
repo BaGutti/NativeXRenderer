@@ -122,6 +122,7 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
+bool g_ray_scene_whole = false;  // the ambient occlusion built the view's scene at its end (D-next-13)
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -1127,6 +1128,18 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
+// D-next-12: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
+void BuildRayScene(const AmbientOcclusion::Camera& camera, bool keep) {
+  std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera, keep);
+  g_draw->PrepareMemoryForRead();
+  {
+    PassScope pass(PassTimer::kRayPositions);
+    Record([scene](IDeviceContext* context) { g_ray_tracing.MakePositions(context, *scene); });
+  }
+  PassScope pass(PassTimer::kRayBuild);
+  Record([](IDeviceContext* context) { g_ray_tracing.Build(context); });
+}
+
 void ExecuteDraw(const Command& c) {
   RendererTime time;
   if (!g_draw) {
@@ -1232,12 +1245,17 @@ void ExecuteDraw(const Command& c) {
                              (!g_pair_views || (!g_pair_continues && g_frames_since_pause >= kAoAtCopyAfterPairs)) &&
                              AmbientOcclusionCamera(camera, z_min, z_max);
         if (at_copy) {
+          // D-next-13: the scene of the draws so far, whose surfaces are the ones occluded here.
+          const bool rays = g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0;
+          if (rays) BuildRayScene(camera, true);
           PassScope pass(PassTimer::kAmbientOcclusion);
-          Record([ao_targets, view = g_scene_color->view, srv = g_scene_color->srv, depth_srv = g_scene_depth->srv,
+          Record([rays, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
+                  depth_srv = g_scene_depth->srv,
                   camera, z_min, z_max, frame = g_ao_frame++, temporal = g_temporal](IDeviceContext* context) {
             g_ambient_occlusion.CopySurfaces(context, *ao_targets, srv, depth_srv, true);
             g_ambient_occlusion.Apply(context, *ao_targets, view, srv, depth_srv, camera, z_min, z_max, frame,
-                                      temporal, true);
+                                      temporal, true, AmbientOcclusion::ApplyMode::kWhole,
+                                      rays ? g_ray_tracing.scene() : nullptr);
             g_ambient_occlusion.KeepAppliedDepth(context, *ao_targets);
           });
           g_ao_at_copy = true;
@@ -2083,14 +2101,23 @@ void ApplyAmbientOcclusion() {
   }
   std::shared_ptr<const AmbientOcclusion::Targets> targets = g_ambient_occlusion.TargetsFor(color->width, color->height);
   if (!targets) return;
+  // D-next-13. A view over two frames (D159) has only the second's draws here: from the depth; and so are the few
+  // surfaces drawn after an application at the copy, which are not worth a second scene.
+  const bool rays = g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0 && !g_pair_continues &&
+                    !g_ao_at_copy;
+  if (rays) {
+    BuildRayScene(camera, false);
+    g_ray_scene_whole = true;
+  }
   PassScope pass(PassTimer::kAmbientOcclusion);
   // D-next-2: after an application at the copy, only where the depth changed since.
   const auto mode = g_ao_at_copy ? AmbientOcclusion::ApplyMode::kAfterCopy : AmbientOcclusion::ApplyMode::kWhole;
   if (g_ao_at_copy) ++g_ao_end_after_copy;
   Record([targets, view = color->view, srv = color->srv, depth_srv = depth->srv, camera, z_min, z_max,
-          frame = g_ao_frame++, temporal = g_temporal, surfaces = g_ao_surfaces_copied, mode](IDeviceContext* context) {
+          frame = g_ao_frame++, temporal = g_temporal, surfaces = g_ao_surfaces_copied, mode,
+          rays](IDeviceContext* context) {
     g_ambient_occlusion.Apply(context, *targets, view, srv, depth_srv, camera, z_min, z_max, frame, temporal,
-                              surfaces, mode);
+                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr);
   });
   ++g_ao_applied;
   // D159's log, when nothing else at the view's end counts it.
@@ -2098,28 +2125,19 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
-// D-next-12: the main 3D view's scene in the acceleration structures, and the debug view in the view's place.
+// D-next-12: the debug view in the view's place, its scene built here unless the ambient occlusion did.
 void ApplyRayTracing() {
   HostTarget* color = g_scene_color;
   HostTarget* depth = g_scene_depth;
   AmbientOcclusion::Camera camera;
   float z_min = 0.0f, z_max = 1.0f;
-  if (!color || !depth || !color->view || !depth->srv || color->samples != 1 || depth->samples != 1 ||
-      color->width != depth->width || color->height != depth->height || !g_draw ||
+  if (!g_ray_tracing.debug() || !color || !depth || !color->view || !depth->srv || color->samples != 1 ||
+      depth->samples != 1 || color->width != depth->width || color->height != depth->height || !g_draw ||
       !AmbientOcclusionCamera(camera, z_min, z_max)) {
     g_ray_tracing.Clear();
     return;
   }
-  std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera);
-  g_draw->PrepareMemoryForRead();
-  {
-    PassScope pass(PassTimer::kRayPositions);
-    Record([scene](IDeviceContext* context) { g_ray_tracing.MakePositions(context, *scene); });
-  }
-  {
-    PassScope pass(PassTimer::kRayBuild);
-    Record([](IDeviceContext* context) { g_ray_tracing.Build(context); });
-  }
+  if (!g_ray_scene_whole) BuildRayScene(camera, false);
   {
     PassScope pass(PassTimer::kRayTrace);
     Record([view = color->view, srv = depth->srv, camera, z_min, z_max](IDeviceContext* context) {
@@ -2149,6 +2167,7 @@ void UpscaleScene() {
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
   if (g_ray_tracing.active()) ApplyRayTracing();
+  g_ray_scene_whole = false;
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
   g_ao_copies_in_view = 0;
@@ -3261,6 +3280,8 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       ao.denoise_passes = std::clamp(GetSettings().ao_denoise.Get(), 0, 4);
       ao.denoise_blur = float(std::clamp(GetSettings().ao_denoise_blur.Get(), 0.05, 10.0));
       ao.noise_moves = GetSettings().ao_noise_moves.Get();
+      ao.rays = std::clamp(GetSettings().ao_rays.Get(), 0, 32);  // D-next-13
+      if (device->device()->GetDeviceInfo().Features.RayTracing != DEVICE_FEATURE_STATE_ENABLED) ao.rays = 0;
       {
         std::string resolution = GetSettings().ao_resolution.Get();
         ao.half = resolution == "half";
@@ -3280,7 +3301,8 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       }
     }
     // D-next-12: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
-    if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()); debug != RayTracing::Debug::kOff) {
+    if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get());
+        debug != RayTracing::Debug::kOff || (g_ao && RayTracing::Wanted())) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
       if (!hooks && !profile.upscale_resolve_caller) {

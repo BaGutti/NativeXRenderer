@@ -6,8 +6,8 @@
 // go into one bottom level structure, built again for every view, so nothing has to be recognized from one frame to
 // the next. The space is the view's: the camera at the origin, x right, y up, z the view's depth (clip w).
 //
-// This is the first stage: a debug view only, to see whether the scene is whole. A ray per pixel is compared with the
-// game's depth.
+// The ambient occlusion can shoot its rays through it (ao.h, D-next-13). The debug view shows whether the scene is
+// whole: a ray per pixel compared with the game's depth.
 
 #pragma once
 
@@ -41,6 +41,8 @@ class RayTracing {
  public:
   enum class Debug { kOff, kDistance, kNormals, kMatch };
   static Debug ParseDebug(std::string_view name);
+  // Whether the settings ask for a scene: a debug view, or the ambient occlusion's rays (D-next-13).
+  static bool Wanted();
 
   // A vertex shader's compute pipeline, compiled by DiligentCore's threads.
   struct VertexPipeline {
@@ -67,10 +69,11 @@ class RayTracing {
     uint32_t triangles = 0;
   };
   // Why a depth-writing draw of the view is not in the scene.
-  enum Skip : uint32_t { kSkipPrimitive, kSkipTextures, kSkipCamera, kSkipShader, kSkipFull, kSkipCount };
+  enum Skip : uint32_t { kSkipPrimitive, kSkipTextures, kSkipCutout, kSkipCamera, kSkipShader, kSkipFull, kSkipCount };
 
   bool Initialize(Diligent::IRenderDevice* device, Debug debug);
-  bool active() const { return debug_ != Debug::kOff; }
+  bool active() const { return active_; }
+  bool debug() const { return debug_ != Debug::kOff; }
 
   // The renderer's thread: a view's draws, collected.
   void SetBuffers(Diligent::IBufferView* shared_memory, uint32_t system_size, uint32_t bool_loop_size,
@@ -79,12 +82,14 @@ class RayTracing {
   void Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch);
   void Skipped(Skip why) { ++skipped_[why]; }
   void Clear();
-  // The view's draws, `camera` its projection.
-  std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera);
+  // The view's draws, `camera` its projection. `keep`: the view goes on, and is taken again with them.
+  std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera, bool keep = false);
 
   // The thread that records: the positions, the structures, the debug view into `color`.
   void MakePositions(Diligent::IDeviceContext* context, const View& view);
   void Build(Diligent::IDeviceContext* context);
+  // The structure last built, null when that view had nothing.
+  Diligent::ITopLevelAS* scene() const { return built_triangles_ ? tlas_.RawPtr() : nullptr; }
   void DrawDebug(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
                  const AmbientOcclusion::Camera& camera, float z_min, float z_max);
 
@@ -101,6 +106,7 @@ class RayTracing {
   void ReadCounters(Diligent::IDeviceContext* context);
 
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
+  bool active_ = false;
   Debug debug_ = Debug::kOff;
   bool failed_ = false;  // the recording thread's
 

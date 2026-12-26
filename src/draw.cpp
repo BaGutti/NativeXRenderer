@@ -1583,6 +1583,10 @@ void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modifi
   if (!vertex_shader.GetTextureBindingsAfterTranslation().empty()) {
     return ray_tracing_->Skipped(RayTracing::kSkipTextures);
   }
+  // D-next-13: a ray would find cut-out triangles (fences, trusses, leaves) solid, their holes included.
+  if (DoesCoverageDependOnAlpha(registers_->Get<rg::reg::RB_COLORCONTROL>())) {
+    return ray_tracing_->Skipped(RayTracing::kSkipCutout);
+  }
   uint32_t matrix = 0;
   bool transposed = false;
   AmbientOcclusion::Camera camera;

@@ -427,7 +427,7 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
   create_info.Features.AsyncShaderCompilation = DEVICE_FEATURE_STATE_OPTIONAL;
   if (half_precision) create_info.Features.ShaderFloat16 = DEVICE_FEATURE_STATE_OPTIONAL;
   // D-next-12: only when asked for, so that nothing changes in the device without it.
-  if (RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()) != RayTracing::Debug::kOff) {
+  if (RayTracing::Wanted()) {
     create_info.Features.RayTracing = DEVICE_FEATURE_STATE_OPTIONAL;
   }
   create_info.NumAsyncShaderCompilationThreads = compile_threads ? compile_threads : 4;

@@ -168,10 +168,14 @@ void main() {
 )";
 
 // Pass 2: XeGTAO_MainPass with the normals made in place (32-bit depths) and the Hilbert curve's R2 noise.
+// With RAY_COUNT (D-next-13) rays through the view's scene too, the darker of the two kept.
 constexpr const char* kMain = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1) uniform sampler2D src_view_depth;
 layout(set = 0, binding = 2, rgba8) uniform writeonly image2D out_term;
+#if RAY_COUNT
+layout(set = 0, binding = 3) uniform accelerationStructureEXT rt_scene;
+#endif
 
 vec3 ViewspacePosition(vec2 screen_pos, float viewspace_depth) {
   return vec3((ndc_to_view.xy * screen_pos + ndc_to_view.zw) * viewspace_depth, viewspace_depth);
@@ -276,6 +280,33 @@ void main() {
 
   float visibility = 0.0;
   vec2 local_noise = SpatioTemporalNoise(uvec2(pix), uint(params2.x));
+#if RAY_COUNT
+  // Cosine-distributed directions, each hit weighted by its distance as the slices' samples are.
+  float ray_visibility = 1.0;
+  if (viewspace_z < params1.w) {
+    vec3 normal = dot(viewspace_normal, view_vec) < 0.0 ? -viewspace_normal : viewspace_normal;
+    vec3 tangent = normalize(abs(normal.y) < 0.9 ? cross(normal, vec3(0.0, 1.0, 0.0)) :
+                                                   cross(normal, vec3(1.0, 0.0, 0.0)));
+    vec3 bitangent = cross(normal, tangent);
+    // Off the surface by what its depth's and the pixel's size leave uncertain.
+    vec3 origin = pix_center_pos + (normal + view_vec) * (viewspace_z * 0.001 + 0.001);
+    float occlusion = 0.0;
+    for (int i = 0; i < RAY_COUNT; ++i) {
+      vec2 u = fract(local_noise + vec2((float(i) + 0.5) / float(RAY_COUNT), float(i) * 0.6180339887498948482));
+      float around = u.y * 2.0 * XE_GTAO_PI;
+      float across = sqrt(u.x);
+      vec3 direction = tangent * (across * cos(around)) + bitangent * (across * sin(around)) +
+                       normal * sqrt(max(1.0 - u.x, 1e-4));
+      rayQueryEXT query;
+      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.0, direction, effect_radius);
+      while (rayQueryProceedEXT(query)) {}
+      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        occlusion += clamp(rayQueryGetIntersectionTEXT(query, true) * falloff_mul + falloff_add, 0.0, 1.0);
+      }
+    }
+    ray_visibility = 1.0 - occlusion / float(RAY_COUNT);
+  }
+#endif
   float noise_slice = local_noise.x;
   float noise_sample = local_noise.y;
   const float pixel_too_close_threshold = 1.3;
@@ -345,6 +376,10 @@ void main() {
     visibility += projected_normal_vec_length * (iarc0 + iarc1);
   }
   visibility /= float(SLICE_COUNT);
+#if RAY_COUNT
+  // The slices keep what the scene lacks: cut-out triangles, draws left out.
+  visibility = min(visibility, ray_visibility);
+#endif
   visibility = pow(visibility, params0.z);
   visibility = max(0.03, visibility);
   visibility = clamp(visibility / XE_GTAO_OCCLUSION_TERM_SCALE, 0.0, 1.0);
@@ -591,12 +626,13 @@ void main() {
 )";
 
 RefCntAutoPtr<IShader> CreateShader(IRenderDevice* device, SHADER_TYPE type, const std::string& source,
-                                    const char* name) {
+                                    const char* name,
+                                    bool ray_query = false) {
   RefCntAutoPtr<IShader> shader;
   GlslStage stage = type == SHADER_TYPE_COMPUTE  ? GlslStage::kCompute
                     : type == SHADER_TYPE_VERTEX ? GlslStage::kVertex
                                                  : GlslStage::kPixel;
-  std::vector<uint32_t> spirv = CompileGlsl(stage, source, name);
+  std::vector<uint32_t> spirv = CompileGlsl(stage, source, name, ray_query);
   if (spirv.empty()) return shader;
   ShaderCreateInfo info;
   info.Desc.Name = name;
@@ -687,8 +723,8 @@ bool AmbientOcclusion::CameraFromMatrix(const std::array<double, 16>& m, Camera&
 
 bool AmbientOcclusion::CreateComputePass(Pass& pass, const char* name, const std::string& source,
                                          std::initializer_list<const char*> textures,
-                                         std::initializer_list<const char*> images) {
-  RefCntAutoPtr<IShader> shader = CreateShader(device_, SHADER_TYPE_COMPUTE, source, name);
+                                         std::initializer_list<const char*> images, bool ray_query) {
+  RefCntAutoPtr<IShader> shader = CreateShader(device_, SHADER_TYPE_COMPUTE, source, name, ray_query);
   if (!shader) return false;
   ComputePipelineStateCreateInfo info;
   info.PSODesc.Name = name;
@@ -752,8 +788,9 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
     default:
       break;
   }
-  std::string main = std::string(kCommon) + "#define SLICE_COUNT " + std::to_string(slices) +
-                     "\n#define STEPS_PER_SLICE " + std::to_string(steps) + "\n" + kMain;
+  const std::string levels = "#define SLICE_COUNT " + std::to_string(slices) + "\n#define STEPS_PER_SLICE " +
+                             std::to_string(steps) + "\n";
+  std::string main = std::string(kCommon) + levels + "#define RAY_COUNT 0\n" + kMain;
   const std::string common = std::string(kCommon) + (settings_.half ? "#define HALF_RES 1\n" : "#define HALF_RES 0\n");
   bool ok = constants_ &&
             CreateComputePass(prefilter_, "NativeXRenderer ambient occlusion depth", common + kPrefilter,
@@ -771,6 +808,19 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
   if (!ok) {
     REXLOG_ERROR("[native_x_renderer] ambient occlusion could not be set up: off");
     return false;
+  }
+  if (settings_.rays > 0) {
+    std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " +
+                       std::to_string(settings_.rays) + "\n" + kMain;
+    rays.replace(rays.find("#version 450"), 12, "#version 460\n#extension GL_EXT_ray_query : require");
+    if (!CreateComputePass(rays_, "NativeXRenderer ambient occlusion rays", rays, {"src_view_depth"},
+                           {"out_term", "rt_scene"}, true)) {
+      REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-13): from the depth");
+      rays_ = {};
+    } else {
+      REXLOG_INFO("[native_x_renderer] ambient occlusion: {} rays a pixel through the view's scene (D-next-13)",
+                  settings_.rays);
+    }
   }
   active_ = true;
   REXLOG_INFO("[native_x_renderer] ambient occlusion (D178): XeGTAO {} ({} slices of {} steps){}, radius {:.3g} world "
@@ -912,7 +962,8 @@ void AmbientOcclusion::Dispatch(IDeviceContext* context, Pass& pass, uint32_t gr
 
 void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, ITextureView* color,
                              ITextureView* color_srv, ITextureView* depth, const Camera& camera, float z_min,
-                             float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode) {
+                             float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode,
+                             ITopLevelAS* scene) {
   if (!active_ || !color || !color_srv || !depth || !targets.depth) return;
   Pass* composite = CompositePass(color->GetDesc().Format);
   if (!composite) return;
@@ -962,10 +1013,13 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   }
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
-  SetVariable(main_.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
-  SetVariable(main_.srb, SHADER_TYPE_COMPUTE, "out_term",
+  const bool traced = scene && rays_.srb;  // D-next-13
+  Pass& occlusion = traced ? rays_ : main_;
+  if (traced) SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
+  SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
+  SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",
               targets.term->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
-  Dispatch(context, main_, (width + 7) / 8, (height + 7) / 8);
+  Dispatch(context, occlusion, (width + 7) / 8, (height + 7) / 8);
 
   // The denoise's passes before the last: without a temporal upscaler to accumulate the noise away, one (XeGTAO's
   // "medium"); with one, none; Settings::denoise_passes chooses (D187), alternating between blur and blur2. Each pass

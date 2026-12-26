@@ -286,6 +286,12 @@ class Settings final : public rex::SettingOwner {
               "The ambient occlusion's multiplier drawn in place of the 3D view, to tune its radius (read at "
                     "startup, D178)");
   // renderer.cpp
+  REX_SETTING(i32, ao_rays, 0,
+              "Experimental: the ambient occlusion made with this many rays a pixel (1-32) through the 3D view's "
+                    "scene too, not from its depth alone: what the view hides occludes as well (read at startup, "
+                    "D-next-13). Needs native_x_renderer_ao on and a graphics card with ray queries. 0: from the "
+                    "depth");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
@@ -492,6 +498,7 @@ inline constexpr struct {
     {"native_x_renderer_ao_spare_untested", "native_x_renderer.ao_spare_untested"},
     {"native_x_renderer_ao_at_copy", "native_x_renderer.ao_at_copy"},
     {"native_x_renderer_ao_debug", "native_x_renderer.ao_debug"},
+    {"native_x_renderer_ao_rays", "native_x_renderer.ao_rays"},
     {"native_x_renderer_ray_tracing_debug", "native_x_renderer.ray_tracing_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},

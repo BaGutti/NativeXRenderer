@@ -11,6 +11,8 @@
 // it, and the occlusion is a fraction of linear light. It fades out on bright pixels (lamps, screens, fire: light the
 // game drew there is not ambient light) and is 1 on the background (depth at the far plane).
 //
+// D-next-13: with Settings::rays and a scene (ray_tracing.h), step 2 also shoots rays through it.
+//
 // The camera comes from a world-view-projection matrix (the first of the view's draws that has one, D124): its planes
 // from how its z row follows its w row, its fields of view from the lengths of its x and y rows against w's. A world's
 // uniform scale, rotation and position leave those unchanged, so any draw of the view gives the camera's.
@@ -34,6 +36,7 @@
 #include "ShaderResourceBinding.h"
 #include "Texture.h"
 #include "TextureView.h"
+#include "TopLevelAS.h"
 
 namespace native_x_renderer {
 
@@ -84,6 +87,9 @@ class AmbientOcclusion {
     // applied again only where the depth changed since (ApplyMode::kAfterCopy), or not at all when nothing solid was
     // drawn since.
     bool at_copy = false;
+    // With a scene given to Apply, the occlusion from this many rays a pixel through it too (D-next-13), the
+    // darker of theirs and the slices' over the view's depth. 0: never.
+    int rays = 0;
   };
   // How Apply's composite treats the view's pixels.
   enum class ApplyMode : uint8_t {
@@ -120,10 +126,11 @@ class AmbientOcclusion {
   // temporal upscaler (its noise then changes every frame and is accumulated away).
   // `surfaces`: CopySurfaces ran in this view: where the depth is still the copy's, the occlusion spares the light the
   // translucent draws added since (D188). `mode`: kAfterCopy leaves the pixels whose depth is still the one kept by
-  // KeepAppliedDepth (D-next-2).
+  // KeepAppliedDepth (D-next-2). `scene`: the view's triangles in view space (ray_tracing.h), null for none.
   void Apply(Diligent::IDeviceContext* context, const Targets& targets, Diligent::ITextureView* color,
              Diligent::ITextureView* color_srv, Diligent::ITextureView* depth, const Camera& camera, float z_min,
-             float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode = ApplyMode::kWhole);
+             float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode = ApplyMode::kWhole,
+             Diligent::ITopLevelAS* scene = nullptr);
   // D-next-2, inside an operation of the record queue, right after CopySurfaces and Apply at the view's first copy:
   // surface_depth kept as applied_depth.
   void KeepAppliedDepth(Diligent::IDeviceContext* context, const Targets& targets);
@@ -141,7 +148,8 @@ class AmbientOcclusion {
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
   };
   bool CreateComputePass(Pass& pass, const char* name, const std::string& source,
-                         std::initializer_list<const char*> textures, std::initializer_list<const char*> images);
+                         std::initializer_list<const char*> textures, std::initializer_list<const char*> images,
+                         bool ray_query = false);
   Pass* CompositePass(Diligent::TEXTURE_FORMAT format);
   void Dispatch(Diligent::IDeviceContext* context, Pass& pass, uint32_t groups_x, uint32_t groups_y);
 
@@ -149,6 +157,7 @@ class AmbientOcclusion {
   Settings settings_;
   bool active_ = false;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
+  Pass rays_;  // D-next-13, null when not asked for
   Pass prefilter_, main_, denoise_, denoise_final_, surfaces_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;  // by the color's format; only the record stage uses it
   std::shared_ptr<const Targets> targets_;

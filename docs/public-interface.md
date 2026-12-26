@@ -57,7 +57,7 @@ alias of its new name. Each setting's full description is in [`src/settings.h`](
 
 **Game choices: public.** A game sets them in its own configuration to fit its engine:
 
-`ao_radius`, `ao_bright`, `ao_spare_translucent`, `ao_spare_untested`, `ao_at_copy`, `views`, `camera_vote`, `object_motion`, `alpha_to_coverage`,
+`ao_radius`, `ao_bright`, `ao_spare_translucent`, `ao_spare_untested`, `ao_at_copy`, `ao_rays`, `views`, `camera_vote`, `object_motion`, `alpha_to_coverage`,
 `read_back_locks`, `queries_per_use`, `query_wait_ms`, `query_submit`, `unscaled_screen_fractions`,
 `float_7e3_full_alpha`, `texel_offset_constants`, `wait_offscreen_pipelines`, `skip_steady_passes`,
 `present_with_swaps`, `upscale_late`, `thread`, `precise_gate`, `record_thread`, `display_queue_drain`,

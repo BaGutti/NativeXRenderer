@@ -18,7 +18,7 @@ namespace {
 
 // D-next-12: the ray tracing reads the index buffers in a compute shader.
 void ReadableByShaders(BufferDesc& desc) {
-  if (RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get()) == RayTracing::Debug::kOff) return;
+  if (!RayTracing::Wanted()) return;
   desc.BindFlags |= BIND_SHADER_RESOURCE;
   desc.Mode = BUFFER_MODE_RAW;
 }

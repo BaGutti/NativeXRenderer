@@ -39,6 +39,7 @@ that line.
   3.1 are not built there. The first three changes are Parker Rowe's.
 - `ray_tracing_debug` (experimental, off by default): the main view's scene rebuilt for ray tracing, seen in place of
   the view (D-next-12).
+- `ao_rays` (experimental, off by default): the ambient occlusion with rays through that scene too (D-next-13).
 
 ### Fixed
 

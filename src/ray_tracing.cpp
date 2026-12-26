@@ -3,6 +3,7 @@
 #include "ray_tracing.h"
 
 #include "glsl.h"
+#include "settings.h"
 
 #include <rex/logging/log_category.h>
 
@@ -218,8 +219,13 @@ RayTracing::Debug RayTracing::ParseDebug(std::string_view name) {
   return Debug::kOff;
 }
 
+bool RayTracing::Wanted() {
+  return ParseDebug(GetSettings().ray_tracing_debug.Get()) != Debug::kOff ||
+         (GetSettings().ao_rays.Get() > 0 &&
+          AmbientOcclusion::ParseQuality(GetSettings().ao.Get()) != AmbientOcclusion::Quality::kOff);
+}
+
 bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
-  if (debug == Debug::kOff) return true;
   if (device->GetDeviceInfo().Features.RayTracing != DEVICE_FEATURE_STATE_ENABLED ||
       !(device->GetAdapterInfo().RayTracing.CapFlags & RAY_TRACING_CAP_FLAG_INLINE_RAY_TRACING)) {
     REXLOG_WARN("[native_x_renderer] ray tracing: the graphics card or its driver has no ray queries: off");
@@ -266,6 +272,7 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
   trace_.pso->CreateShaderResourceBinding(&trace_.srb, true);
   if (!trace_.srb) return false;
   debug_ = debug;
+  active_ = true;
   static const char* const kNames[] = {"off", "the rays' distance", "the triangles' normals",
                                        "the rays against the game's depth"};
   REXLOG_INFO("[native_x_renderer] ray tracing (D-next-12): the main 3D view's scene in an acceleration structure, "
@@ -338,8 +345,9 @@ void RayTracing::Clear() {
   view_->triangles = 0;
 }
 
-std::shared_ptr<const RayTracing::View> RayTracing::Take(const AmbientOcclusion::Camera& camera) {
-  std::shared_ptr<View> view = std::exchange(view_, std::make_shared<View>());
+std::shared_ptr<const RayTracing::View> RayTracing::Take(const AmbientOcclusion::Camera& camera, bool keep) {
+  std::shared_ptr<View> view =
+      keep ? std::make_shared<View>(*view_) : std::exchange(view_, std::make_shared<View>());
   for (Draw& draw : view->draws) {
     if (draw.view_scale[0] > 0.0f) continue;
     draw.view_scale[0] = camera.tan_half_fov_x;
@@ -629,12 +637,14 @@ std::string RayTracing::TakeStats() {
   std::string text = std::format(
       "{} views, {:.0f} draws and {:.0f} triangles each; of the pixels with a surface {:.2f} % hit at its depth, "
       "{:.2f} % nearer, {:.2f} % farther, {:.2f} % missed; of the background's {:.2f} % hit; depth-writing draws left "
-      "out a view: {:.1f} not triangles, {:.1f} that sample textures for their vertices, {:.1f} without "
-      "constants, {:.1f} whose shader is not ready or not possible, {:.1f} with the scene full",
+      "out a view: {:.1f} not triangles, {:.1f} that sample textures for their vertices, {:.1f} cut out "
+      "by their alpha, {:.1f} without constants, {:.1f} whose shader is not ready or not possible, {:.1f} with "
+      "the scene full",
       views_, double(draws_) / views, double(triangles_) / views, 100.0 * double(pixels[1]) / surface,
       100.0 * double(pixels[2]) / surface, 100.0 * double(pixels[3]) / surface, 100.0 * double(pixels[4]) / surface,
       100.0 * double(pixels[6]) / background, skipped_[kSkipPrimitive] / views,
-      skipped_[kSkipTextures] / views, skipped_[kSkipCamera] / views, skipped_[kSkipShader] / views,
+      skipped_[kSkipTextures] / views, skipped_[kSkipCutout] / views, skipped_[kSkipCamera] / views,
+      skipped_[kSkipShader] / views,
       skipped_[kSkipFull] / views);
   views_ = draws_ = triangles_ = 0;
   skipped_ = {};

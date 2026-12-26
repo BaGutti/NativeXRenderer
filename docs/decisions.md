@@ -7346,3 +7346,24 @@ interval stayed at 6.06 ms (165 FPS, the display's limit) with it on and off.
 behind the camera or culled. Draws that sample textures for their vertices are left out. With a view split over two
 frames (D159) the scene is not complete. In the menus most rays stop nearer than the game's depth, not
 looked into. Not tested on Windows, on NVIDIA or Intel, or in another game.
+
+## D-next-13 — The ambient occlusion with rays through the view's scene (2026-12-25, BaGutti)
+
+**Symptom:** the ambient occlusion (D178) knows only the view's depth: it misses what a nearer object hides and what
+faces away, so shelves, pillars and boxes get little or none where they touch something.
+
+**Decision:** `ao_rays` (0, off, by default; 1-32 rays a pixel; read at startup) adds rays through D-next-12's scene to
+the occlusion's main pass: cosine-distributed, as long as the occlusion's radius, each hit weighted by its distance as
+the slices' samples are. The denoise, the half resolution, the bright and translucent rules stay the same.
+
+- Triangles cut out by their alpha are not in the scene: a ray would find a fence solid, and black patches appeared
+  around one. The pass keeps the darker of the rays' and the slices' occlusion, so those still occlude from the depth.
+- With `ao_at_copy` (D-next-2) the scene is built once, at the copy, from the draws so far. The few surfaces drawn after
+  it, and the second frame of a view over two (D159), get the occlusion from the depth.
+- No shadows from the game's lights: the renderer does not know them, and a surface's color already holds their light.
+
+**Results** (as D-next-12's; `ao` ultra at half resolution, 8 rays): the occlusion went from 0.4 to 1.9-2.3 ms, the
+structure 0.6 to 1.1 ms. The frame interval stayed at 6.06 ms (165 FPS, the display's limit). In the multiplier's view
+(`ao_debug`) the difference is large; in the image it is moderate, and dark scenes get a little darker.
+
+**Limits:** not tested on Windows, on NVIDIA or Intel, or in another game; geometry the game culls does not occlude.
