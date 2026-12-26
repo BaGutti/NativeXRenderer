@@ -41,7 +41,7 @@ namespace native_x_renderer {
 
 class RayTracing {
  public:
-  enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections };
+  enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections, kBounce };
   using Matrix = std::array<float, 12>;  // AmbientOcclusion::Camera::view's
   static Debug ParseDebug(std::string_view name);
   // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-13) or
@@ -95,7 +95,7 @@ class RayTracing {
 
   bool Initialize(Diligent::IRenderDevice* device, Debug debug);
   bool active() const { return active_; }
-  bool debug_reflections() const { return debug_ == Debug::kReflections; }
+  bool debug_reflections() const { return debug_ == Debug::kReflections || debug_ == Debug::kBounce; }
   bool debug() const { return debug_ != Debug::kOff; }
 
   // The renderer's thread: a view's draws, collected.
@@ -123,10 +123,12 @@ class RayTracing {
   // View::world.
   bool InitializeReflections();
   bool reflects() const { return reflect_.srb != nullptr; }
+  // D-next-16: and the light that bounces, `bounce` its strength; both from the view's color as the game drew it.
+  bool bounces() const { return bounce_.srb != nullptr; }
   void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
                        Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
                        const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
-                       float strength);
+                       float strength, float bounce);
 
   // For the log, since the last call.
   std::string TakeStats();
@@ -136,6 +138,9 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
   };
+  struct ReflectConstants;
+  bool TraceBounce(Diligent::IDeviceContext* context, ReflectConstants& constants, Diligent::ITextureView* color,
+                   Diligent::ITextureView* depth);
   GlossPipeline* GlossPipelineFor(const Draw& draw);
   void DrawGloss(Diligent::IDeviceContext* context, Diligent::ITextureView* depth, uint32_t width, uint32_t height);
   bool Reserve(uint32_t triangles);
@@ -190,6 +195,13 @@ class RayTracing {
   std::array<float, 4> gloss_depth_unpack_{};
   std::shared_ptr<const View> built_view_;
   uint32_t reflect_views_ = 0;
+  Pass bounce_, bounce_blur_, bounce_apply_;  // D-next-16
+  // The views' light and their surfaces, this one's at bounce_turn_ and the last one's; the filter's; the view's size.
+  std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> bounce_history_, bounce_surface_, bounce_work_;
+  std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 1> bounce_light_;
+  std::array<float, 12> bounce_last_world_{};
+  std::array<float, 4> bounce_last_ray_{};
+  uint32_t bounce_view_ = 0, bounce_turn_ = 0;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> reflections_;
 };
 

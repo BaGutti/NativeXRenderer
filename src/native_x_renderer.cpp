@@ -126,6 +126,7 @@ bool Renders() { return g_renderer; }
 bool AmbientOcclusionRaysReady() { return g_renderer && renderer::AoRaysReady(); }
 
 bool ReflectionsReady() { return g_renderer && renderer::ReflectionsReady(); }
+bool BouncedLightReady() { return g_renderer && renderer::BouncedLightReady(); }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 

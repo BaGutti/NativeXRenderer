@@ -327,6 +327,8 @@ bool Renders();
 bool AmbientOcclusionRaysReady();
 // The same for the floor's reflections (native_x_renderer_reflections, D-next-14).
 bool ReflectionsReady();
+// The same for the light that bounces (native_x_renderer_bounced_light, D-next-16): ready with the reflections.
+bool BouncedLightReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,

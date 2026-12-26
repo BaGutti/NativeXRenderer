@@ -7425,3 +7425,29 @@ character, the leather suit, gloves and boots are marked and the skin and hair a
 
 **Limits:** those of D-next-14. A material with neither a cube map nor a specular map the profile names does not
 reflect. Cloth painted with a high specular value gets a satin look. The map is drawn without the game's alpha test.
+
+## D-next-16 — Light that bounces (2026-12-26, BaGutti)
+
+**Symptom:** a stage's lit columns, screens and floors shine, but nothing beside them takes their color: a black wall
+next to a green screen stays black.
+
+**Decision:** `bounced_light` (0, off, by default; the strength) adds, at the main 3D view's end, what each surface gets
+from the others around it, with D-next-14's rays and its memory of the places' colors.
+
+- At half the view's size, a pixel sends a ray around its triangle's normal. One ray is mostly noise: the light is
+  averaged over up to 24 views, found again by its place in the world and its depth. A place seen a while sends one
+  every second view only. Then three edge-aware blurs, and the view's pixels take it by their depth.
+- What a surface gives back is its own color, which the renderer does not know. The view's color there, half of it, does
+  for it, and black stays nearly black.
+- All the light of the scene, as it physically is, grayed the view: the game has an ambient light already. So what is
+  near counts more (half at 8 units), the colors are a little stronger, and the sum is compressed to a third of white.
+- It and the reflections both start from the view as the game drew it, so neither feeds the other.
+- `ray_tracing_debug` = bounce shows it alone. F2 and `BouncedLightReady()` as with the reflections.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock): 0.3 to 0.7 ms a frame over the
+reflections, whose rays and structures it shares. With `ao` ultra, `ao_rays` 8 and `reflections` 1, Everpop Awards
+takes 4.9 to 6.1 ms a frame and stays at 165 FPS but in the song's first shots (some 155, with or without it). Will
+Heilm's Keep stays there too but in its heaviest shot: 155 to 160 on average with it in one run and 140 in another, 160
+without. Alone it works as well.
+
+**Limits:** those of D-next-14. The light follows a flash some 0.15 to 0.3 s late. Faces are lit by their triangles.

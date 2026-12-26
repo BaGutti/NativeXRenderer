@@ -123,6 +123,7 @@ bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
+float g_bounce = 0.0f;          // the bounced light's (D-next-16)
 float g_reflections = 0.0f;     // their strength in this view (D-next-14), as g_ao_rays
 RayTracing::Matrix g_ray_scene_world{};
 bool g_ray_scene_built = false;  // in this view, whole or at the ambient occlusion's copy
@@ -1136,6 +1137,7 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
 void ChooseRays() {
   g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0;
   g_reflections = ReflectionsReady() ? float(std::clamp(GetSettings().reflections.Get(), 0.0, 4.0)) : 0.0f;
+  g_bounce = BouncedLightReady() ? float(std::clamp(GetSettings().bounced_light.Get(), 0.0, 4.0)) : 0.0f;
 }
 
 // D-next-12: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
@@ -1226,7 +1228,7 @@ void ExecuteDraw(const Command& c) {
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
   g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active()) && g_auto_views);
-  const bool rays = g_ao_rays || g_reflections > 0.0f || g_ray_tracing.debug();
+  const bool rays = g_ao_rays || g_reflections > 0.0f || g_bounce > 0.0f || g_ray_tracing.debug();
   g_draw->SetRayTracing(rays && !g_view_ended ? &g_ray_tracing : nullptr);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
@@ -2145,7 +2147,8 @@ void ApplyReflections() {
   HostTarget* depth = g_scene_depth;
   AmbientOcclusion::Camera camera;
   float z_min = 0.0f, z_max = 1.0f;
-  if (g_reflections <= 0.0f || g_pair_continues || !color || !depth || !color->view || !color->srv || !depth->srv ||
+  if ((g_reflections <= 0.0f && g_bounce <= 0.0f) || g_pair_continues || !color || !depth || !color->view ||
+      !color->srv || !depth->srv ||
       color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
       !g_draw || !AmbientOcclusionCamera(camera, z_min, z_max)) {
     return;
@@ -2156,8 +2159,8 @@ void ApplyReflections() {
   }
   PassScope pass(PassTimer::kReflections);
   Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world = g_ray_scene_world,
-          strength = g_reflections](IDeviceContext* context) {
-    g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength);
+          strength = g_reflections, bounce = g_bounce](IDeviceContext* context) {
+    g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength, bounce);
   });
   g_draw->TargetsChanged();
 }
@@ -3343,14 +3346,17 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
     }
     // D-next-12: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
     if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get());
-        debug != RayTracing::Debug::kOff || GetSettings().reflections.Get() > 0.0 || (g_ao && RayTracing::Wanted())) {
+        debug != RayTracing::Debug::kOff || GetSettings().reflections.Get() > 0.0 ||
+            GetSettings().bounced_light.Get() > 0.0 || (g_ao && RayTracing::Wanted())) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
       if (!hooks && !profile.upscale_resolve_caller) {
         REXLOG_WARN("[native_x_renderer] ray tracing: the game marks no views and its profile names no upscale point "
                     "(D119): off");
       } else if (g_ray_tracing.Initialize(device->device(), debug)) {
-        if (GetSettings().reflections.Get() > 0.0) g_ray_tracing.InitializeReflections();
+        if (GetSettings().reflections.Get() > 0.0 || GetSettings().bounced_light.Get() > 0.0) {
+          g_ray_tracing.InitializeReflections();
+        }
         if (!hooks && !g_auto_views) {
           g_auto_views = true;
           g_pair_views = profile.view_pause_outer_caller != 0;
@@ -3650,6 +3656,8 @@ void OnFrameEnd(uint32_t frame) {
 double AspectFactor() { return g_aspect_factor; }
 
 bool ReflectionsReady() { return g_ray_tracing.reflects(); }
+
+bool BouncedLightReady() { return g_ray_tracing.bounces(); }
 
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 
