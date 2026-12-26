@@ -197,7 +197,7 @@ class RayTracing {
   Diligent::RefCntAutoPtr<Diligent::IBuffer> marks_, corners_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> reflect_constants_, seen_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> gloss_constants_;
-  Diligent::RefCntAutoPtr<Diligent::ITexture> gloss_;
+  Diligent::RefCntAutoPtr<Diligent::ITexture> gloss_, spread_;
   std::array<float, 4> gloss_depth_unpack_{};
   std::shared_ptr<const View> built_view_;
   uint32_t reflect_views_ = 0;

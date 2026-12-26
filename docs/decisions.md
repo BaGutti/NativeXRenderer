@@ -7477,3 +7477,11 @@ in its two heaviest shots, one of which is there without the shadows too (6.4). 
 
 **Limits:** those of D-next-14: what is cut out by its alpha (hair, a microphone's stand) casts none. The lights do not
 follow the game's own.
+
+## D-next-18 — Reflections sharp near what they mirror (2026-12-26, BaGutti)
+
+**Symptom:** the filter that takes the rays' noise away was as wide for a boot on the floor as for the roof over it.
+
+**Decision:** each pixel keeps how many pixels its roughness smears the reflection over, from the farthest its rays
+went, and the filter takes no more than half of that. Three rays a pixel instead of two were tried: dearer
+and no different to see, so there are still two.

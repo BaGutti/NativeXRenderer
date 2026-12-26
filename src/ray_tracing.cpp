@@ -358,6 +358,7 @@ layout(std430, binding = 5) readonly buffer RtPositions { vec4 positions[]; };
 layout(std430, binding = 6) readonly buffer RtSeen { Seen seen[]; };
 layout(std430, binding = 7) readonly buffer RtMarks { uint marks[]; };
 layout(binding = 8) uniform sampler2D scene_gloss;
+layout(r16f, binding = 9) uniform writeonly image2D out_spread;
 )";
 constexpr char kReflectMain[] = R"(
 const int kRays = 2;
@@ -372,6 +373,7 @@ void main() {
   ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(uvec2(pixel), size))) return;
   vec4 result = vec4(0.0);
+  float spread = 0.0;
   float depth = ViewDepth(pixel);
   vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
   if (depth > 0.0) {
@@ -420,6 +422,7 @@ void main() {
         // Interleaved gradient noise.
         float noise = fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
         vec3 sum = vec3(0.0);
+        float distance = 0.0;
         for (int i = 0; i < kRays; ++i) {
           float around = 6.2831853 * fract(noise + float(i) / float(kRays));
           float across = roughness * sqrt(fract(noise * 7.13 + (float(i) + 0.5) / float(kRays)));
@@ -430,7 +433,11 @@ void main() {
           vec3 color = Incoming(origin, mirrored, vec3(noise, fract(noise * 5.37), fract(noise * 11.91)) +
                                                       float(i) * vec3(0.5, 0.25, 0.75), far);
           sum += color;
+          distance = max(distance, far);
         }
+        // How many pixels the rough surface smears what it mirrors over: a boot on the floor next to none, the roof
+        // over it many. The filter takes no more than that.
+        spread = 2.0 * roughness * distance / (depth + distance) * float(size.y) / (2.0 * ray.y);
         // Schlick's Fresnel.
         float grazing = pow(1.0 - clamp(dot(-view, normal), 0.0, 1.0), 5.0);
         float fresnel = mix(0.95, 1.3, grazing);
@@ -445,14 +452,17 @@ void main() {
     }
   }
   imageStore(out_result, pixel, result);
+  imageStore(out_spread, pixel, vec4(spread));
 }
 )";
 
-// The rays' noise away: a 5x5 filter among the floor's pixels of about the same depth, twice (steps of 1 and 2).
+// The rays' noise away: a 5x5 filter among the floor's pixels of about the same depth, twice (steps of 1 and 2), no
+// wider than the pixel's own reflection is smeared: near what it mirrors it stays sharp (D-next-18).
 constexpr char kReflectBlur[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D reflection;
 layout(rgba16f, binding = 2) uniform writeonly image2D out_result;
+layout(binding = 3) uniform sampler2D spreads;
 void main() {
   ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
   if (any(greaterThanEqual(uvec2(pixel), size))) return;
@@ -460,13 +470,16 @@ void main() {
   vec4 result = vec4(0.0);
   if (center.a > 0.0) {
     const float kernel[3] = float[3](0.375, 0.25, 0.0625);
+    float wide = max(texelFetch(spreads, pixel, 0).x * 0.5, 0.6);
+    float narrow = float(step_size * step_size) / (2.0 * wide * wide);
     vec4 sum = vec4(0.0);
     for (int y = -2; y <= 2; ++y) {
       for (int x = -2; x <= 2; ++x) {
         ivec2 at = clamp(pixel + ivec2(x, y) * int(step_size), ivec2(0), ivec2(size) - 1);
         vec4 near = texelFetch(reflection, at, 0);
         if (near.a <= 0.0) continue;
-        float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-abs(center.a / near.a - 1.0) * 12.0);
+        float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-abs(center.a / near.a - 1.0) * 12.0 -
+                                                                    float(x * x + y * y) * narrow);
         sum += vec4(near.rgb, 1.0) * weight;
       }
     }
@@ -1361,11 +1374,11 @@ bool RayTracing::InitializeReflections() {
     normals_.pso = CreateCompute(device_, "NativeXRenderer reflections normals", normals, {"RtPositions", "RtMarks"});
     reflect_keep_.pso = CreateCompute(device_, "NativeXRenderer reflections seen places", keep,
                                       {"rt_scene", "scene_depth", "scene_color"}, {"scene_depth", "scene_color"});
-    reflect_blur_.pso = CreateCompute(device_, "NativeXRenderer reflections blur", blur, {"reflection", "out_result"},
-                                      {"reflection"});
+    reflect_blur_.pso = CreateCompute(device_, "NativeXRenderer reflections blur", blur,
+                                      {"reflection", "spreads", "out_result"}, {"reflection", "spreads"});
     reflect_.pso = CreateCompute(device_, "NativeXRenderer reflections", trace,
                                  {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions", "RtMarks",
-                                  "scene_gloss"},
+                                  "scene_gloss", "out_spread"},
                                  {"scene_depth", "scene_color", "scene_gloss"});
   }
   if (reflect_.pso && reflect_keep_.pso && reflect_blur_.pso && normals_.pso) {
@@ -1586,7 +1599,9 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     }
   }
   if (!ResultTexture(gloss_, "NativeXRenderer reflections specular maps", target.Width, target.Height,
-                     TEX_FORMAT_RGBA8_UNORM)) {
+                     TEX_FORMAT_RGBA8_UNORM) ||
+      !ResultTexture(spread_, "NativeXRenderer reflections spread", target.Width, target.Height,
+                     TEX_FORMAT_R16_FLOAT)) {
     return;
   }
   ReflectConstants constants{};
@@ -1655,7 +1670,9 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "scene_gloss", gloss_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+    Set(reflect_.srb, SHADER_TYPE_COMPUTE, "out_spread", spread_->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     run(reflect_, reflections_[0]);
+    Set(reflect_blur_.srb, SHADER_TYPE_COMPUTE, "spreads", spread_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     for (uint32_t pass = 0; pass < 2; ++pass) {
       constants.step = pass + 1;
       Upload(context, reflect_constants_, &constants, sizeof(constants));
