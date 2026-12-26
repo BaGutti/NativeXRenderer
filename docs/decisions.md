@@ -7468,7 +7468,8 @@ lights over the stage do not reach, by rays through D-next-12's scene.
   away casts none, or the venue's roof would darken it all.
 - At half the view's size, averaged over up to 10 views and filtered, as the bounced light, which takes the surfaces
   found here and saves its own rays for them.
-- It multiplies the color, before the reflections and the bounced light add theirs, and never to black.
+- It multiplies the color, before the reflections and the bounced light add theirs, and never to black: at 1, what one
+  light does not reach keeps at least 37 % of it, and what neither does 15 %.
 - `ray_tracing_debug` = shadows shows it alone. F2 and `RayShadowsReady()` as with the reflections.
 
 **Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, `ao` ultra, `ao_rays` 8,

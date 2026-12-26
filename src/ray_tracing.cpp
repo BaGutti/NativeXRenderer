@@ -702,7 +702,7 @@ void main() {
   // The shadows (D-next-17) are what the color is multiplied by. The game has shadows of its own there, and its light
   // is not all from above: never black.
   if (step_size == 0u) {
-    imageStore(out_result, pixel, vec4(vec3(1.0 - min(result.r * shadows, 0.85)), 1.0));
+    imageStore(out_result, pixel, vec4(vec3(1.0 - min(result.r * 1.25 * shadows, 0.85)), 1.0));
     return;
   }
   if (debug != 2u) {
