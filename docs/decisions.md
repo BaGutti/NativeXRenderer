@@ -7440,7 +7440,8 @@ from the others around it, with D-next-14's rays and its memory of the places' c
 - What a surface gives back is its own color, which the renderer does not know. The view's color there, half of it, does
   for it, and black stays nearly black.
 - All the light of the scene, as it physically is, grayed the view: the game has an ambient light already. So what is
-  near counts more (half at 8 units), the colors are a little stronger, and the sum is compressed to a third of white.
+  near counts more (half at 8 units), the colors are a little stronger, and the sum is compressed to a third of white
+  (times the strength over 1, so 4 is four times the light of 1 and not the same light flattened).
 - It and the reflections both start from the view as the game drew it, so neither feeds the other.
 - `ray_tracing_debug` = bounce shows it alone. F2 and `BouncedLightReady()` as with the reflections.
 

@@ -622,7 +622,8 @@ void main() {
     vec3 own = most / (most + 0.05) * mix(vec3(1.0), color / max(most, 1e-4), 0.5);
     // Beside a surface in full light nothing turns white, as with the reflections of materials.
     result = max(mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, 1.6), 0.0) * 3.0 * bounce;
-    float bright = max(result.r, max(result.g, result.b)) * 3.0;
+    // A third of white at most, and as much more as the strength is over 1.
+    float bright = max(result.r, max(result.g, result.b)) * 3.0 / max(bounce, 1.0);
     result = result / sqrt(1.0 + bright * bright) * own;
   }
   imageStore(out_result, pixel, vec4(result, 1.0));

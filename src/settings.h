@@ -300,7 +300,7 @@ class Settings final : public rex::SettingOwner {
   // renderer.cpp
   REX_SETTING(f64, bounced_light, 0.0,
               "Experimental: the main 3D view's surfaces light one another, by rays through its scene (D-next-16): a "
-                    "lit screen colors the floor and the band beside it. Its strength, 1 as measured. 0: none, and if "
+                    "lit screen colors the floor and the band beside it. Its strength, 0 to 4, 1 as measured. 0: none, if "
                     "this or the reflections are above 0 at startup it can be turned off and on while the game runs. "
                     "Needs a graphics card with ray queries");
   // renderer.cpp
