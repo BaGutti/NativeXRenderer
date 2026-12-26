@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string_view>
@@ -127,6 +128,10 @@ class RayTracing {
   bool bounces() const { return bounce_.srb != nullptr; }
   // D-next-17: and the shadows of the lights over the stage, `shadows` their strength, which darken it.
   bool shades() const { return shadow_.srb != nullptr; }
+  // For the GPU times by pass (native_x_renderer_gpu_passes): called on the recording thread where a part of
+  // DrawReflections starts.
+  enum class Part { kSeen, kShadows, kBounce, kMaterials, kReflections, kFilter };
+  void OnPart(std::function<void(Diligent::IDeviceContext*, Part)> on_part) { on_part_ = std::move(on_part); }
   void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
                        Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
                        const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
@@ -136,6 +141,10 @@ class RayTracing {
   std::string TakeStats();
 
  private:
+  void Start(Diligent::IDeviceContext* context, Part part) {
+    if (on_part_) on_part_(context, part);
+  }
+  std::function<void(Diligent::IDeviceContext*, Part)> on_part_;
   struct Pass {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
@@ -176,8 +185,9 @@ class RayTracing {
 
   // The recording thread.
   Pass expand_;
+  Pass near_;  // D-next-19
   std::map<Diligent::IBuffer*, Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> expand_srbs_;
-  Diligent::RefCntAutoPtr<Diligent::IBuffer> expand_constants_, no_indices_;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> expand_constants_, near_constants_, no_indices_;
   uint32_t capacity_ = 0, built_triangles_ = 0;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> indices_, positions_, scratch_, instances_;
   Diligent::RefCntAutoPtr<Diligent::IBottomLevelAS> blas_;

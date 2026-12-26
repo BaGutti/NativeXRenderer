@@ -36,6 +36,14 @@ constexpr uint32_t kMaxTriangles = 4 * 1024 * 1024;
 constexpr uint32_t kCornerCells = 1 << 17;  // as kReflectNormals' kCorners
 constexpr uint32_t kSeenCells = 1 << 20;  // as kReflectCommon's kCells
 constexpr const char* kGeometry = "scene";
+// What is farther from the camera is not in the scene: kIncoming's kReach and 20 units (meters) more, so that a floor
+// up to there still mirrors all it did.
+constexpr float kSceneReach = 80.0f;
+struct NearConstants {
+  uint32_t triangles;
+  float reach;
+  uint32_t pad[2];
+};
 
 struct ExpandConstants {
   uint32_t index_offset, triangle_count, first_vertex, flags;
@@ -94,6 +102,24 @@ void main() {
 // A ray through every pixel against the game's depth. The counters: 0 pixels with a surface in the game's depth, 1 of
 // them hit at its depth (within 2 % or 2 cm), 2 hit nearer, 3 hit farther, 4 missed; 5 background pixels, 6 of them
 // hit.
+// D-next-19. The triangles that are whole farther than what a ray needs are left out of the structure (a corner that is
+// not a number): built fast, it sorts the triangles by their place in the box around them all, and a sky or a skyline
+// hundreds of meters away puts a whole stage into a few places of it.
+constexpr char kNear[] = R"(#version 450
+layout(local_size_x = 64) in;
+layout(std140, binding = 0) uniform RtNear { uint triangles; float reach; };
+layout(std430, binding = 1) buffer RtPositions { vec4 positions[]; };
+void main() {
+  uint t = gl_GlobalInvocationID.x;
+  if (t >= triangles) return;
+  uint first = t * 3u;
+  vec3 a = positions[first].xyz, b = positions[first + 1u].xyz, c = positions[first + 2u].xyz;
+  vec3 nearest = clamp(vec3(0.0), min(a, min(b, c)), max(a, max(b, c)));
+  if (dot(nearest, nearest) <= reach * reach) return;
+  for (uint i = 0u; i < 3u; ++i) positions[first + i].x = uintBitsToFloat(0x7FC00000u);
+}
+)";
+
 constexpr char kTrace[] = R"(#version 460
 #extension GL_EXT_ray_query : require
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -361,7 +387,7 @@ layout(binding = 8) uniform sampler2D scene_gloss;
 layout(r16f, binding = 9) uniform writeonly image2D out_spread;
 )";
 constexpr char kReflectMain[] = R"(
-const int kRays = 2;
+const int kRays = 1;  // the filter takes its noise: two cost 0.5 to 0.9 ms more (D-next-19)
 vec3 CornerNormal(uint mark) {
   vec2 oct = vec2(mark >> 17, (mark >> 2) & 0x7FFFu) / 32767.0 * 2.0 - 1.0;
   vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
@@ -851,6 +877,7 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
   }
   device_ = device;
   expand_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing indices constants", sizeof(ExpandConstants));
+  near_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing reach constants", sizeof(NearConstants));
   draw_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing draw constants", sizeof(DrawConstants));
   trace_constants_ = CreateUniforms(device, "NativeXRenderer ray tracing constants", sizeof(TraceConstants));
   BufferDesc desc;
@@ -871,9 +898,10 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
   for (auto& readback : readbacks_) device->CreateBuffer(desc, nullptr, &readback);
 
   auto expand = CreateShader(device, SHADER_TYPE_COMPUTE, kExpand, "NativeXRenderer ray tracing indices");
+  auto near = CreateShader(device, SHADER_TYPE_COMPUTE, kNear, "NativeXRenderer ray tracing reach");
   auto trace = CreateShader(device, SHADER_TYPE_COMPUTE, kTrace, "NativeXRenderer ray tracing debug", true);
-  if (!expand || !trace || !expand_constants_ || !draw_constants_ || !trace_constants_ || !counters_ ||
-      !no_indices_ || !readbacks_.back()) {
+  if (!expand || !near || !trace || !expand_constants_ || !near_constants_ || !draw_constants_ || !trace_constants_ ||
+      !counters_ || !no_indices_ || !readbacks_.back()) {
     REXLOG_ERROR("[native_x_renderer] ray tracing could not be set up: off");
     return false;
   }
@@ -881,15 +909,18 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
                               {"RtSource", "RtIndices", "RtMarks"});
   trace_.pso = CreateCompute(device, "NativeXRenderer ray tracing debug", trace,
                              {"rt_scene", "scene_depth", "out_result", "RtPositions"}, {"scene_depth"});
-  if (!expand_.pso || !trace_.pso) {
+  near_.pso = CreateCompute(device, "NativeXRenderer ray tracing reach", near, {"RtPositions"});
+  if (!expand_.pso || !near_.pso || !trace_.pso) {
     REXLOG_ERROR("[native_x_renderer] ray tracing: no pipelines: off");
     return false;
   }
   SetStatic(expand_.pso, "RtExpand", expand_constants_);
+  SetStatic(near_.pso, "RtNear", near_constants_);
+  near_.pso->CreateShaderResourceBinding(&near_.srb, true);
   SetStatic(trace_.pso, "RtTrace", trace_constants_);
   SetStatic(trace_.pso, "RtCounters", counters_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
   trace_.pso->CreateShaderResourceBinding(&trace_.srb, true);
-  if (!trace_.srb) return false;
+  if (!near_.srb || !trace_.srb) return false;
   debug_ = debug;
   active_ = true;
   static const char* const kNames[] = {"off", "the rays' distance", "the triangles' normals",
@@ -1197,6 +1228,17 @@ void RayTracing::MakePositions(IDeviceContext* context, std::shared_ptr<const Vi
     context->DispatchCompute(DispatchComputeAttribs((vertices + 63) / 64, 1, 1));
   }
   built_triangles_ = view.triangles;
+
+  const NearConstants near{built_triangles_, kSceneReach, {}};
+  Upload(context, near_constants_, &near, sizeof(near));
+  // Each draw's positions written before they are read.
+  StateTransitionDesc written{positions_, RESOURCE_STATE_UNORDERED_ACCESS, RESOURCE_STATE_UNORDERED_ACCESS,
+                              STATE_TRANSITION_FLAG_UPDATE_STATE};
+  context->TransitionResourceStates(1, &written);
+  Set(near_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+  context->SetPipelineState(near_.pso);
+  context->CommitShaderResources(near_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->DispatchCompute(DispatchComputeAttribs((built_triangles_ + 63) / 64, 1, 1));
 }
 
 void RayTracing::Build(IDeviceContext* context) {
@@ -1497,6 +1539,7 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   // A view skipped between (F2, a menu) leaves the last one's light behind the times.
   constants.history = sized && bounce_view_ + 1 == constants.views;
   bounce_view_ = constants.views;
+  Start(context, Part::kBounce);
   bounce_turn_ ^= 1;
   auto srv = [](ITexture* texture) { return texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE); };
   auto run = [&](Pass& pass, ITexture* out, uint32_t across, uint32_t down) {
@@ -1548,6 +1591,7 @@ bool RayTracing::TraceShadows(IDeviceContext* context, ReflectConstants& constan
   if (!ResultTexture(shadow_view_, kName, constants.size[0], constants.size[1], TEX_FORMAT_RGBA16_FLOAT)) return false;
   constants.history = sized && shadow_last_ + 1 == constants.views;
   shadow_last_ = constants.views;
+  Start(context, Part::kShadows);
   shadow_turn_ ^= 1;
   auto srv = [](ITexture* texture) { return texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE); };
   auto run = [&](Pass& pass, ITexture* out, uint32_t across, uint32_t down) {
@@ -1640,6 +1684,7 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     Set(pass->srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
     Set(pass->srb, SHADER_TYPE_COMPUTE, "scene_color", color_srv);
   }
+  Start(context, Part::kSeen);
   context->SetPipelineState(reflect_keep_.pso);
   context->CommitShaderResources(reflect_keep_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   context->DispatchCompute(DispatchComputeAttribs((target.Width + 31) / 32, (target.Height + 31) / 32, 1));
@@ -1654,6 +1699,7 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   }
   constants.step = 1;
   if (strength > 0.0f && (!debug_reflections() || debug_ == Debug::kReflections)) {
+    Start(context, Part::kMaterials);
     DrawGloss(context, depth, target.Width, target.Height);
     Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
@@ -1671,7 +1717,9 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "scene_gloss", gloss_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "out_spread", spread_->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+    Start(context, Part::kReflections);
     run(reflect_, reflections_[0]);
+    Start(context, Part::kFilter);
     Set(reflect_blur_.srb, SHADER_TYPE_COMPUTE, "spreads", spread_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     for (uint32_t pass = 0; pass < 2; ++pass) {
       constants.step = pass + 1;

@@ -459,7 +459,8 @@ class PassTimer {
  public:
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
-    kRayPositions, kRayBuild, kRayTrace, kReflections
+    kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
+    kReflectionsFilter
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -506,7 +507,9 @@ class PassTimer {
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
                                          "ambient occlusion", "ray tracing positions",
-                                         "ray tracing structures", "ray tracing debug view", "reflections"};
+                                         "ray tracing structures", "ray tracing debug view", "reflections",
+                                         "ray tracing seen places", "ray traced shadows", "bounced light",
+                                         "reflections' materials", "reflections' filter"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -3362,6 +3365,14 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         if (GetSettings().reflections.Get() > 0.0 || GetSettings().bounced_light.Get() > 0.0 ||
             GetSettings().ray_shadows.Get() > 0.0) {
           g_ray_tracing.InitializeReflections();
+          if (GetSettings().gpu_passes.Get()) {
+            g_ray_tracing.OnPart([](IDeviceContext* context, RayTracing::Part part) {
+              constexpr PassTimer::Kind kKinds[] = {PassTimer::kRaySeen,      PassTimer::kRayShadows,
+                                                    PassTimer::kRayBounce,    PassTimer::kRayMaterials,
+                                                    PassTimer::kReflections,  PassTimer::kReflectionsFilter};
+              g_passes.Mark(context, g_passes.Key(kKinds[size_t(part)]));
+            });
+          }
         }
         if (!hooks && !g_auto_views) {
           g_auto_views = true;

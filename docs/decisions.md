@@ -7486,3 +7486,30 @@ follow the game's own.
 **Decision:** each pixel keeps how many pixels its roughness smears the reflection over, from the farthest its rays
 went, and the filter takes no more than half of that. Three rays a pixel instead of two were tried: dearer
 and no different to see, so there are still two.
+
+## D-next-19 — The rays cost a quarter less: no far geometry, one reflection ray (2026-12-26, BaGutti)
+
+**Symptom:** with all the ray tracing on, the heaviest shots took more than the 6.06 ms of 165 FPS and fell to some 140.
+
+**Decision:**
+- Triangles that are whole more than 80 units (meters) from the camera are left out of the structure, by a compute pass
+  that makes their corners not a number. Built fast, the structure sorts the triangles by their place in the box around
+  them all: one skyline far away and a stage takes a few places of it, so every ray tests much more. A reflection's ray
+  reaches 60 units, so a floor up to 20 away loses nothing; farther ones, what is over 80 from the camera.
+- One reflection ray a pixel instead of two: the filter (D-next-14, D-next-18) takes the noise of either.
+- `gpu_passes` tells the parts of the reflections apart (shadows, bounced light, materials, rays, filter).
+
+**Tried and left:** the structure built for fast tracing made the rays 40 % cheaper but took 2.0 ms instead of 0.45;
+leaving out triangles without an area, nothing; no ray from pixels the shadows found not to mirror, under 0.1 ms; 4
+occlusion rays instead of 8, 0.4 ms, but the image changes.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, `ao` ultra, `ao_rays` 8, `reflections` 1,
+`bounced_light` 2.25, `ray_shadows` 1):
+- A still shot with the graphics card kept busy: Will Heilm's Keep from 5.2 to 4.0 ms a frame; Everpop Awards, which has
+  nothing far, from 6.6 to 5.7 (the rays alone, 2.25 to 1.37). Measure so: held to the display's rate, the card lowers
+  its clock and what is left takes longer.
+- 40 s of a song at 165 Hz, one run each: Will Heilm's Keep from 157 FPS (the worst 600 frames, 143) to 165 (164);
+  Everpop Awards from 159 (139) to 163 (156), whose heaviest shots still take 6.3 to 6.4 ms.
+- The image: outside the menu, no more different from the one before than two shots of the same are.
+
+**Limits:** those of D-next-14.
