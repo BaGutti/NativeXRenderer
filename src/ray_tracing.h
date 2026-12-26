@@ -18,6 +18,7 @@
 #include <memory>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "BottomLevelAS.h"
@@ -39,9 +40,11 @@ namespace native_x_renderer {
 
 class RayTracing {
  public:
-  enum class Debug { kOff, kDistance, kNormals, kMatch };
+  enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections };
+  using Matrix = std::array<float, 12>;  // AmbientOcclusion::Camera::view's
   static Debug ParseDebug(std::string_view name);
-  // Whether the settings ask for a scene: a debug view, or the ambient occlusion's rays (D-next-13).
+  // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-13) or
+  // the reflections (D-next-14).
   static bool Wanted();
 
   // A vertex shader's compute pipeline, compiled by DiligentCore's threads.
@@ -67,12 +70,14 @@ class RayTracing {
     std::vector<Draw> draws;
     std::vector<uint8_t> data;
     uint32_t triangles = 0;
+    Matrix world{};  // the world's space to view space, 0 for none
   };
   // Why a depth-writing draw of the view is not in the scene.
   enum Skip : uint32_t { kSkipPrimitive, kSkipTextures, kSkipCutout, kSkipCamera, kSkipShader, kSkipFull, kSkipCount };
 
   bool Initialize(Diligent::IRenderDevice* device, Debug debug);
   bool active() const { return active_; }
+  bool debug_reflections() const { return debug_ == Debug::kReflections; }
   bool debug() const { return debug_ != Debug::kOff; }
 
   // The renderer's thread: a view's draws, collected.
@@ -82,6 +87,9 @@ class RayTracing {
   void Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch);
   void Skipped(Skip why) { ++skipped_[why]; }
   void Clear();
+  // A draw's own space to view space. Most of a view's draws have the world's camera in their constants, some their own
+  // object's: the one most of them give is the world's (D-next-14).
+  void VoteWorld(const Matrix& view);
   // The view's draws, `camera` its projection. `keep`: the view goes on, and is taken again with them.
   std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera, bool keep = false);
 
@@ -93,6 +101,15 @@ class RayTracing {
   void DrawDebug(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
                  const AmbientOcclusion::Camera& camera, float z_min, float z_max);
 
+  // D-next-14: the floor's reflections of the view, added to `color` (whose own texture `color_srv` is). `world`:
+  // View::world.
+  bool InitializeReflections();
+  bool reflects() const { return reflect_.srb != nullptr; }
+  void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
+                       Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
+                       const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
+                       float strength);
+
   // For the log, since the last call.
   std::string TakeStats();
 
@@ -102,7 +119,11 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
   };
   bool Reserve(uint32_t triangles);
-  Pass* CompositePass(Diligent::TEXTURE_FORMAT format);
+  Pass* CompositePass(Diligent::TEXTURE_FORMAT format, bool add);
+  void Composite(Diligent::IDeviceContext* context, Pass& pass, Diligent::ITextureView* color,
+                 Diligent::ITextureView* result);
+  bool ResultTexture(Diligent::RefCntAutoPtr<Diligent::ITexture>& texture, const char* name, uint32_t width,
+                     uint32_t height, Diligent::TEXTURE_FORMAT format);
   void ReadCounters(Diligent::IDeviceContext* context);
 
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
@@ -118,6 +139,7 @@ class RayTracing {
   std::unordered_map<Diligent::IShader*, std::unique_ptr<VertexPipeline>> pipelines_;
   std::shared_ptr<View> view_ = std::make_shared<View>();
   std::array<uint32_t, kSkipCount> skipped_{};
+  std::vector<std::pair<Matrix, uint32_t>> world_votes_;
   uint64_t views_ = 0, draws_ = 0, triangles_ = 0;
 
   // The recording thread.
@@ -137,7 +159,11 @@ class RayTracing {
   std::array<uint32_t, kCounters> last_counters_{};
   std::array<std::atomic<uint64_t>, kCounters> pixels_{};
   Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
-  std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;
+  std::map<std::pair<Diligent::TEXTURE_FORMAT, bool>, Pass> composite_;
+  Pass reflect_, reflect_keep_, reflect_blur_;  // D-next-14
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> reflect_constants_, seen_;
+  uint32_t reflect_views_ = 0;
+  std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> reflections_;
 };
 
 }  // namespace native_x_renderer

@@ -123,6 +123,9 @@ bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
+float g_reflections = 0.0f;     // their strength in this view (D-next-14), as g_ao_rays
+RayTracing::Matrix g_ray_scene_world{};
+bool g_ray_scene_built = false;  // in this view, whole or at the ambient occlusion's copy
 bool g_ray_scene_whole = false;  // the ambient occlusion built the view's scene at its end (D-next-13)
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
@@ -454,7 +457,7 @@ class PassTimer {
  public:
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
-    kRayPositions, kRayBuild, kRayTrace
+    kRayPositions, kRayBuild, kRayTrace, kReflections
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -501,7 +504,7 @@ class PassTimer {
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
                                          "ambient occlusion", "ray tracing positions",
-                                         "ray tracing structures", "ray tracing debug view"};
+                                         "ray tracing structures", "ray tracing debug view", "reflections"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1129,12 +1132,17 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
-// D-next-13: the rays, ready since the start, are used while ao_rays is above 0.
-void ChooseAoRays() { g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0; }
+// D-next-13, D-next-14: the rays, ready since the start, are used while their settings are above 0.
+void ChooseRays() {
+  g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0;
+  g_reflections = ReflectionsReady() ? float(std::clamp(GetSettings().reflections.Get(), 0.0, 4.0)) : 0.0f;
+}
 
 // D-next-12: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
 void BuildRayScene(const AmbientOcclusion::Camera& camera, bool keep) {
   std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera, keep);
+  g_ray_scene_world = scene->world;
+  g_ray_scene_built = true;
   g_draw->PrepareMemoryForRead();
   {
     PassScope pass(PassTimer::kRayPositions);
@@ -1217,7 +1225,8 @@ void ExecuteDraw(const Command& c) {
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
   g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active()) && g_auto_views);
-  g_draw->SetRayTracing((g_ao_rays || g_ray_tracing.debug()) && !g_view_ended ? &g_ray_tracing : nullptr);
+  const bool rays = g_ao_rays || g_reflections > 0.0f || g_ray_tracing.debug();
+  g_draw->SetRayTracing(rays && !g_view_ended ? &g_ray_tracing : nullptr);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
     copies[i] = {c.copies[i].address, c.data.data() + c.copies[i].offset, c.copies[i].size};
@@ -2128,15 +2137,39 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
+// D-next-14: the floor's reflections, from the finished view (its lights and haze too), with the scene the ambient
+// occlusion built or, without one, the whole view's. The second frame of a view over two (D159) has not all its draws.
+void ApplyReflections() {
+  HostTarget* color = g_scene_color;
+  HostTarget* depth = g_scene_depth;
+  AmbientOcclusion::Camera camera;
+  float z_min = 0.0f, z_max = 1.0f;
+  if (g_reflections <= 0.0f || g_pair_continues || !color || !depth || !color->view || !color->srv || !depth->srv ||
+      color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
+      !g_draw || !AmbientOcclusionCamera(camera, z_min, z_max)) {
+    return;
+  }
+  if (!g_ray_scene_built) {
+    BuildRayScene(camera, false);
+    g_ray_scene_whole = true;
+  }
+  PassScope pass(PassTimer::kReflections);
+  Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world = g_ray_scene_world,
+          strength = g_reflections](IDeviceContext* context) {
+    g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength);
+  });
+  g_draw->TargetsChanged();
+}
+
 // D-next-12: the debug view in the view's place, its scene built here unless the ambient occlusion did.
 void ApplyRayTracing() {
   HostTarget* color = g_scene_color;
   HostTarget* depth = g_scene_depth;
   AmbientOcclusion::Camera camera;
   float z_min = 0.0f, z_max = 1.0f;
-  if (!g_ray_tracing.debug() || !color || !depth || !color->view || !depth->srv || color->samples != 1 ||
-      depth->samples != 1 || color->width != depth->width || color->height != depth->height || !g_draw ||
-      !AmbientOcclusionCamera(camera, z_min, z_max)) {
+  if (!g_ray_tracing.debug() || g_ray_tracing.debug_reflections() || !color || !depth || !color->view ||
+      !depth->srv || color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
+      !g_draw || !AmbientOcclusionCamera(camera, z_min, z_max)) {
     g_ray_tracing.Clear();
     return;
   }
@@ -2169,9 +2202,12 @@ void UpscaleScene() {
   }
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
-  if (g_ray_tracing.active()) ApplyRayTracing();
-  ChooseAoRays();
-  g_ray_scene_whole = false;
+  if (g_ray_tracing.active()) {
+    ApplyReflections();
+    ApplyRayTracing();
+    ChooseRays();
+  }
+  g_ray_scene_whole = g_ray_scene_built = false;
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
   g_ao_copies_in_view = 0;
@@ -3306,18 +3342,21 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
     }
     // D-next-12: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
     if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get());
-        debug != RayTracing::Debug::kOff || (g_ao && RayTracing::Wanted())) {
+        debug != RayTracing::Debug::kOff || GetSettings().reflections.Get() > 0.0 || (g_ao && RayTracing::Wanted())) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
       if (!hooks && !profile.upscale_resolve_caller) {
         REXLOG_WARN("[native_x_renderer] ray tracing: the game marks no views and its profile names no upscale point "
                     "(D119): off");
-      } else if (g_ray_tracing.Initialize(device->device(), debug) && !hooks && !g_auto_views) {
-        g_auto_views = true;
-        g_pair_views = profile.view_pause_outer_caller != 0;
+      } else if (g_ray_tracing.Initialize(device->device(), debug)) {
+        if (GetSettings().reflections.Get() > 0.0) g_ray_tracing.InitializeReflections();
+        if (!hooks && !g_auto_views) {
+          g_auto_views = true;
+          g_pair_views = profile.view_pause_outer_caller != 0;
+        }
       }
     }
-    ChooseAoRays();
+    ChooseRays();
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
     {
       float bias = float(GetSettings().texture_lod_bias.Get());
@@ -3608,6 +3647,8 @@ void OnFrameEnd(uint32_t frame) {
 }
 
 double AspectFactor() { return g_aspect_factor; }
+
+bool ReflectionsReady() { return g_ray_tracing.reflects(); }
 
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 

@@ -7370,3 +7370,31 @@ structure 0.6 to 1.1 ms. The frame interval stayed at 6.06 ms (165 FPS, the disp
 (`ao_debug`) the difference is large; in the image it is moderate, and dark scenes get a little darker.
 
 **Limits:** not tested on Windows, on NVIDIA or Intel, or in another game; geometry the game culls does not occlude.
+
+## D-next-14 — The floor's reflections with rays through the view's scene (2026-12-25, BaGutti)
+
+**Symptom:** the game's stages have no reflections of the band, the lights or the screens in the floor. D-next-13's
+occlusion is hard to see in a dark concert; a floor that reflects is not.
+
+**Decision:** `reflections` (0, off, by default; the strength, 1 a wet floor's) adds, at the main 3D view's end, before
+the game's post-processing, what the floor mirrors. A ray to each pixel finds its triangle's normal; where it points up
+in the world, two rays leave mirrored, a little rough, up to 60 units. Two edge-aware blurs, then a screen blend.
+
+- What a ray hits has no material in D-next-12's scene, only its place. Its color is the view's own where the view shows
+  that point (its depth agrees), so it has the game's light, haze and particles.
+- That alone was almost black: from a floor most rays go to what is above the picture. The view's colors are kept by
+  their place in the world, in a hash table of cells of 0.12 and 0.6 units (a million, 16 MiB), a pixel in sixteen each
+  view, and a hit out of the picture takes its color there. The game's cameras cut every few seconds, so a venue is soon
+  known. The lights change meanwhile: what was seen a while ago is fainter and grayer, and forgotten after 6000 views.
+- The world's camera, which gives its up and the cells' places, is the matrix most of the view's draws have.
+- The highway and what is cut out by its alpha are not in the scene and get no reflections; neither do cut-outs appear
+  in them. The renderer knows no materials: earth reflects as polished wood does.
+- Turned off and on while the game runs as D-next-13's rays are; `ReflectionsReady()` tells a game's menu.
+  `ray_tracing_debug` = reflections shows them alone.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock): 0.6 to 0.9 ms of the graphics card a view, 1.8 ms
+where the floor fills it; 4.9 ms a frame in all at the most with the occlusion's rays on, and the frame interval stays at the display's limit (165 FPS). Clear on smooth, dark floors with
+lit screens or columns behind the band; slight on white carpets and on earth.
+
+**Limits:** not tested on Windows, on NVIDIA or Intel, or in another game. A band member seen from behind may be
+reflected with the color of another side, and one who moved, for a while, where they were seen.

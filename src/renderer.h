@@ -36,6 +36,7 @@ void RecordOverlays(ImDrawData& draw_data);
 double AspectFactor();
 // See native_x_renderer::AmbientOcclusionRaysReady.
 bool AoRaysReady();
+bool ReflectionsReady();
 void SetGameAspectBox(bool on);
 // See native_x_renderer::BeginView and native_x_renderer::EndViewGeometry.
 void BeginView(const float* scene_view_projection);

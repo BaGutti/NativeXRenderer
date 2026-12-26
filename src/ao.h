@@ -54,6 +54,9 @@ class AmbientOcclusion {
     float tan_half_fov_x = 0.0f, tan_half_fov_y = 0.0f;
     float near_plane = 0.0f, far_plane = 0.0f;
     bool reversed = false;  // depth 1 at the near plane
+    // The matrix's space to view space (x right, y up, z the depth), rotation and translation in rows; for the
+    // reflections (D-next-14).
+    std::array<float, 12> view{};
   };
   // From a perspective world-view-projection in column form (clip = m x position, m[row * 4 + column]). False when
   // the matrix is not one.

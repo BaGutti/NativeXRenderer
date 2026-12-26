@@ -315,6 +315,8 @@ bool Renders();
 // Whether the ambient occlusion's rays (native_x_renderer_ao_rays, D-next-13) can be turned off and on now: the game
 // started with them, on a graphics card that has them.
 bool AmbientOcclusionRaysReady();
+// The same for the floor's reflections (native_x_renderer_reflections, D-next-14).
+bool ReflectionsReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,

@@ -125,6 +125,8 @@ bool Renders() { return g_renderer; }
 
 bool AmbientOcclusionRaysReady() { return g_renderer && renderer::AoRaysReady(); }
 
+bool ReflectionsReady() { return g_renderer && renderer::ReflectionsReady(); }
+
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 
 void SetGameAspectBox(bool on) {

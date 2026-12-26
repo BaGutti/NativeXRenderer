@@ -1598,6 +1598,8 @@ void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modifi
       !AmbientOcclusion::CameraFromMatrix(CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed),
                                           camera)) {
     camera.tan_half_fov_x = camera.tan_half_fov_y = 0.0f;  // RayTracing::Take gives it the view's
+  } else {
+    ray_tracing_->VoteWorld(camera.view);
   }
   if (!ray_tracing_buffers_set_) {
     ray_tracing_buffers_set_ = true;
