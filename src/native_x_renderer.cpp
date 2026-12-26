@@ -123,6 +123,8 @@ void internal::Stop() {
 
 bool Renders() { return g_renderer; }
 
+bool AmbientOcclusionRaysReady() { return g_renderer && renderer::AoRaysReady(); }
+
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 
 void SetGameAspectBox(bool on) {

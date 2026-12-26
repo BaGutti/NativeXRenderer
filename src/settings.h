@@ -288,8 +288,9 @@ class Settings final : public rex::SettingOwner {
   // renderer.cpp
   REX_SETTING(i32, ao_rays, 0,
               "Experimental: the ambient occlusion made with this many rays a pixel (1-32) through the 3D view's "
-                    "scene too, not from its depth alone: what the view hides occludes as well (read at startup, "
-                    "D-next-13). Needs native_x_renderer_ao on and a graphics card with ray queries. 0: from the "
+                    "scene too, not from its depth alone: what the view hides occludes as well (D-next-13). "
+                    "The number is read at startup; if above 0 then, 0 and back while the game runs turn the rays "
+                    "off and on. Needs native_x_renderer_ao on and a graphics card with ray queries. 0: from the "
                     "depth");
   // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",

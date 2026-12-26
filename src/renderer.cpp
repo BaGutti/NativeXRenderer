@@ -122,6 +122,7 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
+bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
 bool g_ray_scene_whole = false;  // the ambient occlusion built the view's scene at its end (D-next-13)
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
@@ -1128,6 +1129,9 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
+// D-next-13: the rays, ready since the start, are used while ao_rays is above 0.
+void ChooseAoRays() { g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0; }
+
 // D-next-12: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
 void BuildRayScene(const AmbientOcclusion::Camera& camera, bool keep) {
   std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera, keep);
@@ -1213,7 +1217,7 @@ void ExecuteDraw(const Command& c) {
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
   g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active()) && g_auto_views);
-  g_draw->SetRayTracing(g_ray_tracing.active() && !g_view_ended ? &g_ray_tracing : nullptr);
+  g_draw->SetRayTracing((g_ao_rays || g_ray_tracing.debug()) && !g_view_ended ? &g_ray_tracing : nullptr);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
     copies[i] = {c.copies[i].address, c.data.data() + c.copies[i].offset, c.copies[i].size};
@@ -1246,7 +1250,7 @@ void ExecuteDraw(const Command& c) {
                              AmbientOcclusionCamera(camera, z_min, z_max);
         if (at_copy) {
           // D-next-13: the scene of the draws so far, whose surfaces are the ones occluded here.
-          const bool rays = g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0;
+          const bool rays = g_ao_rays;
           if (rays) BuildRayScene(camera, true);
           PassScope pass(PassTimer::kAmbientOcclusion);
           Record([rays, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
@@ -2103,8 +2107,7 @@ void ApplyAmbientOcclusion() {
   if (!targets) return;
   // D-next-13. A view over two frames (D159) has only the second's draws here: from the depth; and so are the few
   // surfaces drawn after an application at the copy, which are not worth a second scene.
-  const bool rays = g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0 && !g_pair_continues &&
-                    !g_ao_at_copy;
+  const bool rays = g_ao_rays && !g_pair_continues && !g_ao_at_copy;
   if (rays) {
     BuildRayScene(camera, false);
     g_ray_scene_whole = true;
@@ -2167,6 +2170,7 @@ void UpscaleScene() {
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
   if (g_ray_tracing.active()) ApplyRayTracing();
+  ChooseAoRays();
   g_ray_scene_whole = false;
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
@@ -3313,6 +3317,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         g_pair_views = profile.view_pause_outer_caller != 0;
       }
     }
+    ChooseAoRays();
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
     {
       float bias = float(GetSettings().texture_lod_bias.Get());
@@ -3603,6 +3608,8 @@ void OnFrameEnd(uint32_t frame) {
 }
 
 double AspectFactor() { return g_aspect_factor; }
+
+bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 
 void SetGameAspectBox(bool on) {
   HookCommand h;

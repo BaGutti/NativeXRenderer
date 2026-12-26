@@ -7352,14 +7352,17 @@ looked into. Not tested on Windows, on NVIDIA or Intel, or in another game.
 **Symptom:** the ambient occlusion (D178) knows only the view's depth: it misses what a nearer object hides and what
 faces away, so shelves, pillars and boxes get little or none where they touch something.
 
-**Decision:** `ao_rays` (0, off, by default; 1-32 rays a pixel; read at startup) adds rays through D-next-12's scene to
-the occlusion's main pass: cosine-distributed, as long as the occlusion's radius, each hit weighted by its distance as
+**Decision:** `ao_rays` (0, off, by default; 1-32 rays a pixel; the number read at startup) adds rays through
+D-next-12's scene to the occlusion's main pass: cosine-distributed, as long as the occlusion's radius, each hit weighted by its distance as
 the slices' samples are. The denoise, the half resolution, the bright and translucent rules stay the same.
 
 - Triangles cut out by their alpha are not in the scene: a ray would find a fence solid, and black patches appeared
   around one. The pass keeps the darker of the rays' and the slices' occlusion, so those still occlude from the depth.
 - With `ao_at_copy` (D-next-2) the scene is built once, at the copy, from the draws so far. The few surfaces drawn after
   it, and the second frame of a view over two (D159), get the occlusion from the depth.
+- A game that started with rays can turn them off and on while it runs (`ao_rays` 0 or not, read between two views), to
+  compare; what ray tracing needs of the device and of the buffers is decided once, at the start.
+  `AmbientOcclusionRaysReady()` tells a game's menu.
 - No shadows from the game's lights: the renderer does not know them, and a surface's color already holds their light.
 
 **Results** (as D-next-12's; `ao` ultra at half resolution, 8 rays): the occlusion went from 0.4 to 1.9-2.3 ms, the

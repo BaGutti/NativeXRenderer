@@ -220,9 +220,12 @@ RayTracing::Debug RayTracing::ParseDebug(std::string_view name) {
 }
 
 bool RayTracing::Wanted() {
-  return ParseDebug(GetSettings().ray_tracing_debug.Get()) != Debug::kOff ||
-         (GetSettings().ao_rays.Get() > 0 &&
-          AmbientOcclusion::ParseQuality(GetSettings().ao.Get()) != AmbientOcclusion::Quality::kOff);
+  // Once: ao_rays changes while the game runs, and what was made without ray tracing cannot serve it later.
+  static const bool wanted =
+      ParseDebug(GetSettings().ray_tracing_debug.Get()) != Debug::kOff ||
+      (GetSettings().ao_rays.Get() > 0 &&
+       AmbientOcclusion::ParseQuality(GetSettings().ao.Get()) != AmbientOcclusion::Quality::kOff);
+  return wanted;
 }
 
 bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {

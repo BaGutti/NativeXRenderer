@@ -33,7 +33,7 @@ The functions, grouped by use:
 |---|---|
 | Setup (in the app) | `RegisterSettings`, `SetProfile`, `RegisterModules`, `Requested`, `Describe` |
 | Tool modes | `ToolModeRequested`, `RunToolMode` |
-| State | `Renders`, `AspectFactor` |
+| State | `Renders`, `AspectFactor`, `AmbientOcclusionRaysReady` |
 | From the game's hooks | `SetGameAspectBox`, `BeginView`, `EndViewGeometry`, `ResetTemporalHistory`, `SetMainActivity` |
 | Textures | `ReplaceTexture`, `PreloadTextureImage` (and `kAutoBrightness`, `kAutoLuminance`, `kAutoLeast`) |
 
