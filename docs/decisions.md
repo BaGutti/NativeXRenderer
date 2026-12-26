@@ -7513,3 +7513,26 @@ occlusion rays instead of 8, 0.4 ms, but the image changes.
 - The image: outside the menu, no more different from the one before than two shots of the same are.
 
 **Limits:** those of D-next-14.
+
+## D-next-20 — What is cut out by its alpha is lit too (2026-12-26, BaGutti)
+
+**Symptom:** an imported character's ripped jeans looked like trousers of two parts: blue at the knees, nearly black
+above and below them, and only with the ray tracing on.
+
+**Cause:** the scene leaves out the draws cut out by their alpha (D-next-13), whose holes a ray would find solid. The
+bounced light and the shadows take a pixel's normal from the scene's triangle at its depth, so those draws got neither.
+The jeans are cut out and stayed as the game drew them; the opaque legs under them, seen through the holes, were lit.
+
+**Decision:** where the scene has no triangle at a pixel's depth, up to 80 units away, its normal comes from the depths
+beside it, on each axis the nearer one's. The scene is the same: a cut-out draw still casts no ray-traced shadow and is
+in no reflection.
+
+What a surface gives back (D-next-16) was nearly the same for black leather as for white cloth: over a bright floor a
+whole band turned one flat color, and the jeans with it. A dark surface now gives back in proportion: of the bounced
+light, one of 0.03 takes a third of what it did, one of 0.5 nine tenths.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, `ao` ultra, `ao_rays` 4, `reflections` 1,
+`bounced_light` 2.25, `ray_shadows` 1): the jeans are one piece in Everpop Awards, whose song's first 30 s stay at 165
+FPS (the worst 600 frames, 164; one run).
+
+**Limits:** a surface the game leaves in the dark is taken for a dark one, and gets less of the bounced light.

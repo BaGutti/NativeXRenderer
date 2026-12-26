@@ -324,6 +324,27 @@ float ViewDepth(ivec2 pixel) {
   float z = depth_unpack.x / (depth_unpack.y - d);
   return z > 0.0 && z < ray.w * 0.999 ? z : 0.0;
 }
+vec3 ViewPlace(ivec2 pixel, float depth) {
+  return vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0) * depth;
+}
+// D-next-20. The normal of a surface the scene leaves out (cut out by its alpha: ripped jeans, a fence), from the
+// depths beside the pixel, on each axis the nearer one's. 0 where there is none, or past the scene's reach.
+vec3 DepthNormal(ivec2 pixel, float depth) {
+  if (depth > kSceneReach) return vec3(0.0);
+  vec3 here = ViewPlace(pixel, depth), along[2];
+  for (int axis = 0; axis < 2; ++axis) {
+    ivec2 one = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+    ivec2 before = max(pixel - one, ivec2(0)), after = min(pixel + one, ivec2(size) - 1);
+    float a = before == pixel ? 0.0 : ViewDepth(before), b = after == pixel ? 0.0 : ViewDepth(after);
+    if (a <= 0.0 && b <= 0.0) return vec3(0.0);
+    bool first = b <= 0.0 || (a > 0.0 && abs(a - depth) < abs(b - depth));
+    along[axis] = first ? here - ViewPlace(before, a) : ViewPlace(after, b) - here;
+  }
+  vec3 normal = cross(along[0], along[1]);
+  if (dot(normal, normal) <= 0.0) return vec3(0.0);
+  normal = normalize(normal);
+  return dot(normal, here) > 0.0 ? -normal : normal;
+}
 vec3 Remembered(vec3 at, vec3 jitter) {
   at = ToWorld(at);
   for (uint level = 0u; level < 2u; ++level) {
@@ -581,6 +602,8 @@ void main() {
         vec3 a = positions[first].xyz;
         normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
         if (dot(normal, direction) > 0.0) normal = -normal;
+      } else {
+        normal = DepthNormal(pixel, depth);
       }
     }
     if (dot(normal, normal) > 0.5) {
@@ -629,11 +652,16 @@ void main() {
     rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
                           depth + tolerance);
     while (rayQueryProceedEXT(query)) {}
+    vec3 normal;
     if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
       uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
       vec3 a = positions[first].xyz;
-      vec3 normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
+      normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
       if (dot(normal, direction) > 0.0) normal = -normal;
+    } else {
+      normal = DepthNormal(pixel, depth);
+    }
+    if (dot(normal, normal) > 0.5) {
       surface = vec4(normal, depth);
       vec4 last = Last(ToWorld(direction * depth));
       // As the bounced light: a place seen a while in every second view, a checkerboard.
@@ -699,7 +727,8 @@ void main() {
 )";
 
 // Into the view's pixels. What a surface gives back is its own color, which the renderer does not know: the view's
-// color there is that and its light's, so half of it, and little where the view is black.
+// color there is that and its light's, so half of it, and little where the view is dark: black leather and white cloth
+// under the same light have to stay apart (D-next-20).
 constexpr char kBounceApply[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D light;
@@ -734,7 +763,7 @@ void main() {
   if (debug != 2u) {
     vec3 color = texelFetch(scene_color, pixel, 0).rgb;
     float most = max(color.r, max(color.g, color.b));
-    vec3 own = most / (most + 0.05) * mix(vec3(1.0), color / max(most, 1e-4), 0.5);
+    vec3 own = 1.2 * most / (most + 0.25) * mix(vec3(1.0), color / max(most, 1e-4), 0.5);
     // Beside a surface in full light nothing turns white, as with the reflections of materials.
     result = max(mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, 1.6), 0.0) * 3.0 * bounce;
     // A third of white at most, and as much more as the strength is over 1.
@@ -1395,7 +1424,8 @@ bool RayTracing::InitializeReflections() {
   const std::vector<uint8_t> zeros(size_t(desc.Size), 0);
   BufferData initial{zeros.data(), desc.Size};
   device_->CreateBuffer(desc, &initial, &seen_);
-  const std::string rays = std::string("#version 460\n#extension GL_EXT_ray_query : require\n") + kReflectCommon;
+  const std::string rays = std::string("#version 460\n#extension GL_EXT_ray_query : require\n") +
+                           "const float kSceneReach = " + std::to_string(kSceneReach) + ";\n" + kReflectCommon;
   auto trace = CreateShader(device_, SHADER_TYPE_COMPUTE,
                             (rays + kReflect + kIncoming + kReflectMain).c_str(), "NativeXRenderer reflections",
                             true);
