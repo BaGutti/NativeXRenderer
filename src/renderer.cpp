@@ -1146,7 +1146,7 @@ void BuildRayScene(const AmbientOcclusion::Camera& camera, bool keep) {
   g_draw->PrepareMemoryForRead();
   {
     PassScope pass(PassTimer::kRayPositions);
-    Record([scene](IDeviceContext* context) { g_ray_tracing.MakePositions(context, *scene); });
+    Record([scene](IDeviceContext* context) { g_ray_tracing.MakePositions(context, scene); });
   }
   PassScope pass(PassTimer::kRayBuild);
   Record([](IDeviceContext* context) { g_ray_tracing.Build(context); });
@@ -1166,6 +1166,7 @@ void ExecuteDraw(const Command& c) {
     g_draw = std::move(draw);
     g_draw->SetUploadAhead(UploadAhead);
     g_draw->SetTextureSizeConstants(g_profile->texture_size_constants, g_profile->texture_size_constant_count);
+    g_draw->SetSpecularMap(g_profile->specular_map);
     g_draw->SetTexelOffsetConstants(g_profile->texel_offset_constants, g_profile->texel_offset_constant_count);
   }
   std::array<HostTarget*, 5> targets;

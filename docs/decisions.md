@@ -7398,3 +7398,30 @@ lit screens or columns behind the band; slight on white carpets and on earth.
 
 **Limits:** not tested on Windows, on NVIDIA or Intel, or in another game. A band member seen from behind may be
 reflected with the color of another side, and one who moved, for a while, where they were seen.
+
+## D-next-15 — Shiny materials reflect too: leather, metal, instruments (2026-12-26, BaGutti)
+
+**Symptom:** with D-next-14 only floors reflect. A leather suit, the spikes of a jacket or a drum kit in front of a lit
+screen stayed as they were. The player who tried it also wanted the floor's reflections a little stronger.
+
+**Decision:** the same rays leave from what the game's own materials say is shiny:
+
+- A draw whose pixel shader samples a cube map (an instrument, a polished stage) already imitates a reflection: it is
+  marked shiny as a whole, in any game.
+- A game's painted specular maps say it point by point. `Profile::specular_map` names the map's fetch constant, the
+  interpolator with its coordinates, the constant with its color, and a texture that only those materials sample. Those
+  draws are drawn again with their own vertex shaders into an image of the view's size, where their depth is the
+  view's. Low values (skin, cloth) are left out; the map's color tints the reflection.
+- A floor's normal is its triangle's; on a body that showed every triangle. A shiny draw's corners get the average
+  normal of the triangles that share their place, in a compute pass, and the ray's hit interpolates it.
+- A floor in full light, brighter than white before the post-processing, turned black trousers white: what a material
+  mirrors is compressed, to a quarter of white at the most.
+- A floor is still a floor when its material has a cube map. Its strength goes from 0.7-1.0 to 0.95-1.3
+  (facing-grazing).
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, a stage with a polished floor): reflections 1.1 to
+1.5 ms of the graphics card a frame, 3.7 to 4.3 ms a frame in all with the occlusion's rays. On an imported GH III
+character, the leather suit, gloves and boots are marked and the skin and hair are not; so are another's spikes.
+
+**Limits:** those of D-next-14. A material with neither a cube map nor a specular map the profile names does not
+reflect. Cloth painted with a high specular value gets a satin look. The map is drawn without the game's alpha test.

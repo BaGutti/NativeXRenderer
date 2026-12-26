@@ -263,6 +263,16 @@ struct Profile {
   };
   const TexelOffsetConstants* texel_offset_constants = nullptr;
   uint32_t texel_offset_constant_count = 0;
+  // The game's own specular maps, for the reflections by rays (native_x_renderer_reflections, D-next-15): how much each
+  // point of a material shines. Only for the draws whose pixel shader samples both `texture` and `marker`, with the
+  // coordinates in x and y of `interpolator`, multiplied by the pixel shader's float constant `color`. texture 0: none.
+  struct SpecularMap {
+    uint32_t texture = 0;       // the map's fetch constant (1-31)
+    uint32_t marker = 0;        // the fetch constant of a texture that only those materials sample
+    uint32_t interpolator = 0;  // (0-15)
+    uint32_t color = 0;         // (0-255)
+  };
+  SpecularMap specular_map;
   // The pipeline list (D129). The title's ID (the stored pipelines' file names: <TITLEID>.pipelines in the cache, the
   // list <TITLEID>.pipelines.list beside the executable), and the game's files that hold its compiled shaders (XDK
   // shader containers; GH Metallica's DATA/FXFILES/MaterialLibrary.bin.xen), relative to the game data root: the

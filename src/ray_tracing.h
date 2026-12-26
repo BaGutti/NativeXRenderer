@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -54,11 +55,28 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> float_constants;
     bool ready = false, failed = false;
   };
+  // A draw's specular map, to draw how much each pixel shines (D-next-15).
+  struct GlossPipeline {
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> float_constants;
+    bool failed = false;
+  };
+  struct Gloss {
+    Diligent::RefCntAutoPtr<Diligent::ITextureView> map;  // null: none
+    Diligent::IShader* shader = nullptr;                  // the draw's vertex shader
+    uint32_t location = 0;                                // of its output with the map's coordinates
+    float color[4] = {};
+    Diligent::Viewport viewport;
+    GlossPipeline* pipeline = nullptr;  // null while it is not ready
+  };
   struct Draw {
     VertexPipeline* pipeline = nullptr;
     Diligent::IBuffer* index_buffer = nullptr;  // null: not indexed
     uint64_t index_offset = 0;
     bool index_16bit = false, strip = false, restart = false;
+    bool shiny = false;  // its pixel shader samples a cube texture: a material the game gives reflections (D-next-15)
+    Gloss gloss;
     uint32_t vertex_count = 0;
     float view_scale[2] = {};  // view x and y from clip x and y: the tangents of the projection's half fields of view,
     // 0 for the view's own
@@ -94,7 +112,7 @@ class RayTracing {
   std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera, bool keep = false);
 
   // The thread that records: the positions, the structures, the debug view into `color`.
-  void MakePositions(Diligent::IDeviceContext* context, const View& view);
+  void MakePositions(Diligent::IDeviceContext* context, std::shared_ptr<const View> view);
   void Build(Diligent::IDeviceContext* context);
   // The structure last built, null when that view had nothing.
   Diligent::ITopLevelAS* scene() const { return built_triangles_ ? tlas_.RawPtr() : nullptr; }
@@ -118,6 +136,8 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
   };
+  GlossPipeline* GlossPipelineFor(const Draw& draw);
+  void DrawGloss(Diligent::IDeviceContext* context, Diligent::ITextureView* depth, uint32_t width, uint32_t height);
   bool Reserve(uint32_t triangles);
   Pass* CompositePass(Diligent::TEXTURE_FORMAT format, bool add);
   void Composite(Diligent::IDeviceContext* context, Pass& pass, Diligent::ITextureView* color,
@@ -137,6 +157,7 @@ class RayTracing {
   std::array<Diligent::RefCntAutoPtr<Diligent::IBuffer>, 3> constants_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> draw_constants_;
   std::unordered_map<Diligent::IShader*, std::unique_ptr<VertexPipeline>> pipelines_;
+  std::map<std::tuple<Diligent::IShader*, uint32_t, bool>, GlossPipeline> gloss_pipelines_;
   std::shared_ptr<View> view_ = std::make_shared<View>();
   std::array<uint32_t, kSkipCount> skipped_{};
   std::vector<std::pair<Matrix, uint32_t>> world_votes_;
@@ -161,7 +182,13 @@ class RayTracing {
   Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
   std::map<std::pair<Diligent::TEXTURE_FORMAT, bool>, Pass> composite_;
   Pass reflect_, reflect_keep_, reflect_blur_;  // D-next-14
+  Pass normals_;                                // D-next-15
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> marks_, corners_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> reflect_constants_, seen_;
+  Diligent::RefCntAutoPtr<Diligent::IBuffer> gloss_constants_;
+  Diligent::RefCntAutoPtr<Diligent::ITexture> gloss_;
+  std::array<float, 4> gloss_depth_unpack_{};
+  std::shared_ptr<const View> built_view_;
   uint32_t reflect_views_ = 0;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> reflections_;
 };

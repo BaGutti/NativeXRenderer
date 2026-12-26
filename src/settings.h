@@ -294,9 +294,9 @@ class Settings final : public rex::SettingOwner {
                     "depth");
   // renderer.cpp
   REX_SETTING(f64, reflections, 0.0,
-              "Experimental: the main 3D view's floor reflects what the view shows, by rays through its scene "
-                    "(D-next-14): their strength, 1 a polished floor's. 0: none, and if above 0 at startup they can be "
-                    "turned off and on while the game runs. Needs a graphics card with ray queries");
+              "Experimental: the main 3D view's floor and its shiny materials reflect the scene, by rays through "
+                    "it (D-next-14, D-next-15): their strength, 1 a polished floor's. 0: none, and if above 0 at "
+                    "startup they can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "

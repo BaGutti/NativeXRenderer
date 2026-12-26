@@ -216,6 +216,7 @@ class DrawPath {
   void SetTexelOffsetConstants(const Profile::TexelOffsetConstants* constants, uint32_t count) {
     texel_offset_constants_ = std::span(constants, count);
   }
+  void SetSpecularMap(const Profile::SpecularMap& map) { specular_map_ = map; }  // D-next-15
   // Draws the motion of the kept draws into `motion` (kMotionVectorFormat), where their depth equals
   // `depth`'s (the depth-stencil view of the main view's depth target), over the camera's motion. Returns
   // how many were drawn. Binds its own targets (the next draw binds its own again).
@@ -300,7 +301,8 @@ class DrawPath {
   // D-next-12: this draw into the ray tracing's scene.
   void AddToScene(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                   const rex::gpu::PrimitiveProcessor::ProcessingResult& primitives, Diligent::IBuffer* index_buffer,
-                  uint64_t index_offset, Diligent::VALUE_TYPE index_type);
+                  uint64_t index_offset, Diligent::VALUE_TYPE index_type, bool shiny,
+                  const RayTracing::Gloss& gloss);
   RayTracing* ray_tracing_ = nullptr;
   bool ray_tracing_buffers_set_ = false;
   void KeepMotionDraw(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
@@ -393,6 +395,7 @@ class DrawPath {
   Mat4d camera_winner_{};
   std::span<const Profile::TextureSizeConstant> texture_size_constants_;
   std::span<const Profile::TexelOffsetConstants> texel_offset_constants_;
+  Profile::SpecularMap specular_map_;
   // native_x_renderer_alpha_to_coverage (D69, D114): blended by the alpha on surfaces the game draws with MSAA
   // (`msaa`), at 1x (`one`); else the shader's dither.
   struct {

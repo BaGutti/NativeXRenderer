@@ -23,13 +23,14 @@ namespace {
 // The triangles of the first structure; it grows by doubling up to the limit.
 constexpr uint32_t kFirstCapacity = 256 * 1024;
 constexpr uint32_t kMaxTriangles = 4 * 1024 * 1024;
+constexpr uint32_t kCornerCells = 1 << 17;  // as kReflectNormals' kCorners
 constexpr uint32_t kSeenCells = 1 << 20;  // as kReflectCommon's kCells
 constexpr const char* kGeometry = "scene";
 
 struct ExpandConstants {
   uint32_t index_offset, triangle_count, first_vertex, flags;
 };
-constexpr uint32_t kIndexed = 1, kIndex16 = 2, kStrip = 4, kRestart = 8;
+constexpr uint32_t kIndexed = 1, kIndex16 = 2, kStrip = 4, kRestart = 8, kShiny = 16, kCube = 32;
 
 // As the block MakePositionComputeShader declares.
 struct DrawConstants {
@@ -44,12 +45,16 @@ struct TraceConstants {
   uint32_t size[2], mode, pad;
 };
 
+struct GlossConstants {
+  float color[4], depth_unpack[4];
+};
+
 struct ReflectConstants {
   float ray[4], depth_unpack[4];  // as TraceConstants'
   float world[3][4];              // View::world
   uint32_t size[2], step, debug;
   float strength;
-  uint32_t views, pad[2];
+  uint32_t views, triangles, pad;
 };
 
 // A draw's triangles as a plain list of the values the vertex shader takes as gl_VertexIndex. A strip's triangle across
@@ -59,6 +64,7 @@ layout(local_size_x = 64) in;
 layout(std140, binding = 0) uniform RtExpand { uint index_offset, triangle_count, first_vertex, flags; };
 layout(std430, binding = 1) readonly buffer RtSource { uint source[]; };
 layout(std430, binding = 2) writeonly buffer RtIndices { uint indices[]; };
+layout(std430, binding = 3) writeonly buffer RtMarks { uint marks[]; };
 uint Index(uint i) {
   if ((flags & 1u) == 0u) return i;
   if ((flags & 2u) == 0u) return source[(index_offset >> 2) + i];
@@ -76,6 +82,10 @@ void main() {
   indices[first] = v.x;
   indices[first + 1u] = v.y;
   indices[first + 2u] = v.z;
+  uint mark = (flags >> 4) & 3u;
+  marks[first] = mark;
+  marks[first + 1u] = mark;
+  marks[first + 2u] = mark;
 }
 )";
 
@@ -139,7 +149,7 @@ void main() {
 constexpr char kReflectCommon[] = R"(
 layout(std140, binding = 0) uniform RtReflect {
   vec4 ray; vec4 depth_unpack; vec4 world[3]; uvec2 size; uint step_size; uint debug; float strength; uint views;
-  uvec2 reflect_pad;
+  uint triangles; uint reflect_pad;
 };
 struct Seen { uint key, color, view, pad; };
 const uint kCells = 1u << 20;
@@ -219,9 +229,69 @@ void main() {
 }
 )";
 
+// D-next-15. The shiny materials' normals at their triangles' corners, smooth as the mesh was meant: the triangles that
+// share a corner have it at the same position to the bit, whatever their draws. In three steps: the table empty, each
+// triangle's normal added at its corners, and each corner's in its mark (bit 0: shiny, bit 1: a cube map's
+// material; an octahedral normal above).
+constexpr char kReflectNormals[] = R"(
+layout(local_size_x = 128) in;
+struct Corner { uint key; int x, y, z; };
+layout(std430, binding = 1) readonly buffer RtPositions { vec4 positions[]; };
+layout(std430, binding = 2) buffer RtMarks { uint marks[]; };
+layout(std430, binding = 3) buffer RtCorners { Corner corners[]; };
+const uint kCorners = 1u << 17;
+uint KeyOf(vec3 p) {
+  uvec3 bits = floatBitsToUint(p + 0.0);
+  return Hash(bits.x + Hash(bits.y + Hash(bits.z))) | 1u;
+}
+void main() {
+  uint t = gl_GlobalInvocationID.x;
+  if (step_size == 0u) {
+    if (t < kCorners) corners[t] = Corner(0u, 0, 0, 0);
+    return;
+  }
+  uint first = t * 3u;
+  if (t >= triangles || marks[first] == 0u) return;
+  vec3 at[3] = vec3[3](positions[first].xyz, positions[first + 1u].xyz, positions[first + 2u].xyz);
+  vec3 flat_normal = cross(at[1] - at[0], at[2] - at[0]);
+  float area = length(flat_normal);
+  flat_normal = area > 1e-12 ? flat_normal / area : vec3(0.0, 0.0, -1.0);
+  ivec3 add = ivec3(flat_normal * 4096.0);
+  for (uint i = 0u; i < 3u; ++i) {
+    uint key = KeyOf(at[i]);
+    vec3 normal = flat_normal;
+    for (uint probe = 0u; probe < 16u; ++probe) {
+      uint p = ((key >> 1) + probe) & (kCorners - 1u);
+      if (step_size == 1u) {
+        if (area <= 1e-12) break;
+        uint found = atomicCompSwap(corners[p].key, 0u, key);
+        if (found != 0u && found != key) continue;
+        atomicAdd(corners[p].x, add.x);
+        atomicAdd(corners[p].y, add.y);
+        atomicAdd(corners[p].z, add.z);
+        break;
+      }
+      if (corners[p].key == 0u) break;
+      if (corners[p].key != key) continue;
+      vec3 sum = vec3(corners[p].x, corners[p].y, corners[p].z);
+      // A sharp edge stays one.
+      if (dot(sum, sum) > 1.0 && dot(normalize(sum), flat_normal) > 0.3) normal = normalize(sum);
+      break;
+    }
+    if (step_size == 2u) {
+      vec2 oct = normal.xy / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+      if (normal.z < 0.0) oct = (1.0 - abs(oct.yx)) * vec2(oct.x < 0.0 ? -1.0 : 1.0, oct.y < 0.0 ? -1.0 : 1.0);
+      uvec2 packed_normal = uvec2(clamp(oct * 0.5 + 0.5, 0.0, 1.0) * 32767.0 + 0.5);
+      marks[first + i] = packed_normal.x << 17 | packed_normal.y << 2 | (marks[first + i] & 3u);
+    }
+  }
+}
+)";
+
 // D-next-14. A pixel of the floor (a triangle of the scene at the game's depth that faces the world's up) sends rays to
-// where a slightly rough floor mirrors. What a ray hits has no material here, so its color is the view's own where the
-// view shows that point, or else what earlier views showed there. Alpha: the pixel's depth, 0 for no floor.
+// where a slightly rough floor mirrors; one of a shiny material (D-next-15), rougher and as much as the material says.
+// What a ray hits has no material here, so its color is the view's own where the view shows that point, or else what
+// earlier views showed there. Alpha: the pixel's depth, 0 for what does not mirror.
 constexpr char kReflect[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform accelerationStructureEXT rt_scene;
@@ -230,13 +300,21 @@ layout(binding = 3) uniform sampler2D scene_color;
 layout(rgba16f, binding = 4) uniform writeonly image2D out_result;
 layout(std430, binding = 5) readonly buffer RtPositions { vec4 positions[]; };
 layout(std430, binding = 6) readonly buffer RtSeen { Seen seen[]; };
+layout(std430, binding = 7) readonly buffer RtMarks { uint marks[]; };
+layout(binding = 8) uniform sampler2D scene_gloss;
 const int kRays = 2;
-const float kRoughness = 0.06;
 const float kReach = 60.0;
 float ViewDepth(ivec2 pixel) {
   float d = (texelFetch(scene_depth, pixel, 0).x - depth_unpack.z) * depth_unpack.w;
   float z = depth_unpack.x / (depth_unpack.y - d);
   return z > 0.0 && z < ray.w * 0.999 ? z : 0.0;
+}
+vec3 CornerNormal(uint mark) {
+  vec2 oct = vec2(mark >> 17, (mark >> 2) & 0x7FFFu) / 32767.0 * 2.0 - 1.0;
+  vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
+  float under = max(-n.z, 0.0);
+  n.xy += vec2(n.x >= 0.0 ? -under : under, n.y >= 0.0 ? -under : under);
+  return normalize(n);
 }
 vec3 Remembered(vec3 at, vec3 jitter) {
   at = ToWorld(at);
@@ -274,8 +352,33 @@ void main() {
       vec3 normal = normalize(cross(b - a, c - a));
       if (dot(normal, direction) > 0.0) normal = -normal;
       float is_floor = smoothstep(0.9, 0.98, dot(normal, vec3(world[0].y, world[1].y, world[2].y)));
+      bool shiny = marks[first] != 0u;
+      if (shiny) {
+        vec2 at = rayQueryGetIntersectionBarycentricsEXT(query, true);
+        vec3 smooth_normal = CornerNormal(marks[first]) * (1.0 - at.x - at.y) + CornerNormal(marks[first + 1u]) * at.x +
+                             CornerNormal(marks[first + 2u]) * at.y;
+        if (dot(smooth_normal, normal) < 0.0) smooth_normal = -smooth_normal;
+        smooth_normal = normalize(smooth_normal);
+        // Seen from behind at a silhouette: as far as the view allows.
+        float behind = dot(smooth_normal, normalize(direction));
+        if (behind > -0.02) smooth_normal = normalize(smooth_normal - normalize(direction) * (behind + 0.02));
+        normal = smooth_normal;
+      }
+      // How much it mirrors: a floor as polished as a wet one; a cube map's material; what a specular map says, whose
+      // low values (skin, cloth) are left out.
+      vec4 gloss = texelFetch(scene_gloss, pixel, 0);
+      vec3 amount = vec3(is_floor);
+      float roughness = 0.06;
+      if (gloss.a > 0.0) {
+        float most = max(gloss.r, max(gloss.g, gloss.b));
+        amount = mix(vec3(1.3), gloss.rgb / max(most, 0.001) * 1.3, 0.5) * smoothstep(0.08, 0.45, most) +
+                 ((marks[first] & 2u) != 0u ? 0.35 : 0.0);
+      } else if (shiny) {
+        amount = vec3(max(is_floor, 0.4));
+      }
+      if (shiny && (gloss.a > 0.0 || is_floor < 0.5)) roughness = 0.1;
       if (debug == 1u) result = vec4(max(normal * vec3(1.0, 1.0, -1.0), 0.0) * 0.15, depth);
-      if (is_floor > 0.0) {
+      if (max(amount.r, max(amount.g, amount.b)) > 0.02) {
         vec3 view = normalize(direction);
         vec3 origin = direction * depth + normal * (depth * 0.001 + 0.002);
         vec3 tangent = normalize(cross(normal, abs(normal.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0)));
@@ -285,7 +388,7 @@ void main() {
         vec3 sum = vec3(0.0);
         for (int i = 0; i < kRays; ++i) {
           float around = 6.2831853 * fract(noise + float(i) * 0.5);
-          float across = kRoughness * sqrt(fract(noise * 7.13 + (float(i) + 0.5) / float(kRays)));
+          float across = roughness * sqrt(fract(noise * 7.13 + (float(i) + 0.5) / float(kRays)));
           vec3 facet = normalize(normal + (tangent * cos(around) + bitangent * sin(around)) * across);
           vec3 mirrored = reflect(view, facet);
           if (dot(mirrored, normal) <= 0.0) continue;
@@ -314,10 +417,16 @@ void main() {
           }
           sum += color;
         }
-        // Schlick's Fresnel, for a floor as polished as a wet one.
-        float fresnel = mix(0.7, 1.0, pow(1.0 - clamp(dot(-view, normal), 0.0, 1.0), 5.0));
-        result = vec4(min(sum / float(kRays), vec3(8.0)) * fresnel * is_floor * strength, depth);
-        if (debug == 1u) result.rgb = sum / float(kRays) + vec3(0.0, 0.0, 0.25 * is_floor);
+        // Schlick's Fresnel.
+        float grazing = pow(1.0 - clamp(dot(-view, normal), 0.0, 1.0), 5.0);
+        float fresnel = mix(0.95, 1.3, grazing);
+        vec3 mirrored = min(sum / float(kRays), vec3(8.0));
+        // Beside a floor in full light black leather would turn white: a material shows at most a quarter of it.
+        float bright = max(mirrored.r, max(mirrored.g, mirrored.b)) * 4.0;
+        if (is_floor < 0.5) mirrored /= sqrt(1.0 + bright * bright);
+        result = vec4(mirrored * fresnel * amount * strength, depth);
+        if (debug == 1u) result.rgb = sum / float(kRays) +
+                       (shiny ? amount * vec3(0.4, 0.0, 0.0) : vec3(0.0, 0.0, 0.25 * is_floor));
       }
     }
   }
@@ -350,6 +459,22 @@ void main() {
     result = vec4(sum.rgb / sum.a, center.a);
   }
   imageStore(out_result, pixel, result);
+}
+)";
+
+// D-next-15. A draw again, with its own vertex shader: its specular map where the view shows it.
+constexpr char kGlossPS[] = R"(
+layout(std140, binding = 0) uniform RtGloss { vec4 gloss_color; vec4 depth_unpack; };
+layout(binding = 1) uniform sampler2DArray gloss_map;
+layout(binding = 2) uniform sampler2D scene_depth;
+layout(location = GLOSS_LOCATION) in vec4 coordinates;
+layout(location = 0) out vec4 color;
+void main() {
+  vec3 gloss = texture(gloss_map, vec3(coordinates.xy, 0.0)).rgb;
+  float d = (texelFetch(scene_depth, ivec2(gl_FragCoord.xy), 0).x - depth_unpack.z) * depth_unpack.w;
+  float shown = depth_unpack.x / (depth_unpack.y - d), depth = 1.0 / gl_FragCoord.w;
+  if (abs(depth - shown) > max(shown * 0.004, 0.004)) discard;
+  color = vec4(gloss * gloss_color.rgb, 1.0);
 }
 )";
 
@@ -492,7 +617,8 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
     REXLOG_ERROR("[native_x_renderer] ray tracing could not be set up: off");
     return false;
   }
-  expand_.pso = CreateCompute(device, "NativeXRenderer ray tracing indices", expand, {"RtSource", "RtIndices"});
+  expand_.pso = CreateCompute(device, "NativeXRenderer ray tracing indices", expand,
+                              {"RtSource", "RtIndices", "RtMarks"});
   trace_.pso = CreateCompute(device, "NativeXRenderer ray tracing debug", trace,
                              {"rt_scene", "scene_depth", "out_result", "RtPositions"}, {"scene_depth"});
   if (!expand_.pso || !trace_.pso) {
@@ -570,7 +696,67 @@ void RayTracing::Add(Draw draw, const void* floats, const void* system, const vo
   append(bool_loop, sizes_[1]);
   append(fetch, sizes_[2]);
   view_->triangles += triangles;
+  if (draw.gloss.map) draw.gloss.pipeline = GlossPipelineFor(draw);
   view_->draws.push_back(draw);
+}
+
+RayTracing::GlossPipeline* RayTracing::GlossPipelineFor(const Draw& draw) {
+  auto [it, added] = gloss_pipelines_.try_emplace({draw.gloss.shader, draw.gloss.location, draw.strip});
+  GlossPipeline& p = it->second;
+  if (p.failed) return nullptr;
+  if (p.srb) return &p;
+  if (added) {
+    const std::string source = std::string("#version 450\n#define GLOSS_LOCATION ") +
+                               std::to_string(draw.gloss.location) + "\n" + kGlossPS;
+    auto ps = CreateShader(device_, SHADER_TYPE_PIXEL, source.c_str(), "NativeXRenderer reflections specular map");
+    p.float_constants =
+        CreateUniforms(device_, "NativeXRenderer reflections float constants", std::max(draw.float_size, 16u));
+    GraphicsPipelineStateCreateInfo info;
+    info.PSODesc.Name = "NativeXRenderer reflections specular map";
+    info.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
+    info.Flags = PSO_CREATE_FLAG_ASYNCHRONOUS | PSO_CREATE_FLAG_IGNORE_MISSING_VARIABLES;
+    info.GraphicsPipeline.NumRenderTargets = 1;
+    info.GraphicsPipeline.RTVFormats[0] = TEX_FORMAT_RGBA8_UNORM;
+    info.GraphicsPipeline.PrimitiveTopology =
+        draw.strip ? PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
+    info.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+    info.pVS = draw.gloss.shader;
+    info.pPS = ps;
+    SamplerDesc linear, point;
+    linear.AddressU = linear.AddressV = TEXTURE_ADDRESS_WRAP;
+    point.MinFilter = point.MagFilter = point.MipFilter = FILTER_TYPE_POINT;
+    const ImmutableSamplerDesc samplers[] = {{SHADER_TYPE_PIXEL, "gloss_map", linear},
+                                             {SHADER_TYPE_PIXEL, "scene_depth", point}};
+    const ShaderResourceVariableDesc variables[] = {
+        {SHADER_TYPE_PIXEL, "gloss_map", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_PIXEL, "scene_depth", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC}};
+    info.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+    info.PSODesc.ResourceLayout.Variables = variables;
+    info.PSODesc.ResourceLayout.NumVariables = 2;
+    info.PSODesc.ResourceLayout.ImmutableSamplers = samplers;
+    info.PSODesc.ResourceLayout.NumImmutableSamplers = 2;
+    if (ps && p.float_constants) device_->CreateGraphicsPipelineState(info, &p.pso);
+    p.failed = !p.pso;
+    return nullptr;
+  }
+  const PIPELINE_STATE_STATUS status = p.pso->GetStatus();
+  if (status == PIPELINE_STATE_STATUS_COMPILING) return nullptr;
+  if (status == PIPELINE_STATE_STATUS_READY) {
+    auto set = [&p](SHADER_TYPE stage, const char* name, IDeviceObject* object) {
+      if (auto* variable = p.pso->GetStaticVariableByName(stage, name)) variable->Set(object);
+    };
+    set(SHADER_TYPE_VERTEX, "XeSharedMemory", shared_memory_);
+    set(SHADER_TYPE_VERTEX, "XeSystemConstants", constants_[0]);
+    set(SHADER_TYPE_VERTEX, "XeBoolLoopConstants", constants_[1]);
+    set(SHADER_TYPE_VERTEX, "XeFetchConstants", constants_[2]);
+    set(SHADER_TYPE_VERTEX, "XeFloatConstants", p.float_constants);
+    set(SHADER_TYPE_PIXEL, "RtGloss", gloss_constants_);
+    p.pso->CreateShaderResourceBinding(&p.srb, true);
+  }
+  p.failed = !p.srb;
+  if (p.failed) REXLOG_ERROR("[native_x_renderer] reflections: no specular map pipeline");
+  return p.failed ? nullptr : &p;
 }
 
 void RayTracing::Clear() {
@@ -656,6 +842,8 @@ bool RayTracing::Reserve(uint32_t triangles) {
   if (!blas_ || !tlas_ ||
       !create(indices_, "NativeXRenderer ray tracing indices", vertices * 4,
               BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS) ||
+      !create(marks_, "NativeXRenderer ray tracing shiny triangles", vertices * 4,
+              BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS) ||
       !create(positions_, "NativeXRenderer ray tracing positions", vertices * 16,
               BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS | BIND_RAY_TRACING) ||
       !create(scratch_, "NativeXRenderer ray tracing scratch",
@@ -671,7 +859,9 @@ bool RayTracing::Reserve(uint32_t triangles) {
   return true;
 }
 
-void RayTracing::MakePositions(IDeviceContext* context, const View& view) {
+void RayTracing::MakePositions(IDeviceContext* context, std::shared_ptr<const View> taken) {
+  const View& view = *taken;
+  built_view_ = std::move(taken);
   built_triangles_ = 0;
   if (failed_ || view.draws.empty()) return;
   if (!Reserve(view.triangles)) {
@@ -682,6 +872,8 @@ void RayTracing::MakePositions(IDeviceContext* context, const View& view) {
   // The states are set once here, so that the dispatches run without a barrier between them: each writes its own part.
   std::vector<StateTransitionDesc> barriers;
   barriers.push_back({indices_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_UNORDERED_ACCESS,
+                      STATE_TRANSITION_FLAG_UPDATE_STATE});
+  barriers.push_back({marks_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_UNORDERED_ACCESS,
                       STATE_TRANSITION_FLAG_UPDATE_STATE});
   barriers.push_back({no_indices_, RESOURCE_STATE_UNKNOWN, RESOURCE_STATE_SHADER_RESOURCE,
                       STATE_TRANSITION_FLAG_UPDATE_STATE});
@@ -707,11 +899,13 @@ void RayTracing::MakePositions(IDeviceContext* context, const View& view) {
     const uint32_t triangles = draw.strip ? draw.vertex_count - 2 : draw.vertex_count / 3;
     ExpandConstants constants{uint32_t(draw.index_offset), triangles, first,
                               (draw.index_buffer ? kIndexed : 0) | (draw.index_16bit ? kIndex16 : 0) |
-                                  (draw.strip ? kStrip : 0) | (draw.restart ? kRestart : 0)};
+                                  (draw.strip ? kStrip : 0) | (draw.restart ? kRestart : 0) |
+                                  (draw.shiny ? kShiny | kCube : 0) | (draw.gloss.pipeline ? kShiny : 0)};
     first += triangles * 3;
     Upload(context, expand_constants_, &constants, sizeof(constants));
     IShaderResourceBinding* srb = expand_srbs_[draw.index_buffer ? draw.index_buffer : no_indices_.RawPtr()];
     Set(srb, SHADER_TYPE_COMPUTE, "RtIndices", indices_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    Set(srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
     context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_NONE);
     context->DispatchCompute(DispatchComputeAttribs((triangles + 63) / 64, 1, 1));
   }
@@ -864,7 +1058,8 @@ bool RayTracing::ResultTexture(RefCntAutoPtr<ITexture>& texture, const char* nam
   desc.Width = width;
   desc.Height = height;
   desc.Format = format;
-  desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
+  desc.BindFlags = BIND_SHADER_RESOURCE |
+                   (std::addressof(texture) == std::addressof(gloss_) ? BIND_RENDER_TARGET : BIND_UNORDERED_ACCESS);
   device_->CreateTexture(desc, nullptr, &texture);
   return texture != nullptr;
 }
@@ -906,16 +1101,29 @@ bool RayTracing::InitializeReflections() {
   auto blur = CreateShader(device_, SHADER_TYPE_COMPUTE,
                            (std::string("#version 450\n") + kReflectCommon + kReflectBlur).c_str(),
                            "NativeXRenderer reflections blur");
-  if (trace && keep && blur && reflect_constants_ && seen_) {
+  gloss_constants_ = CreateUniforms(device_, "NativeXRenderer reflections specular map constants",
+                                    sizeof(GlossConstants));
+  auto normals = CreateShader(device_, SHADER_TYPE_COMPUTE,
+                              (std::string("#version 450\n") + kReflectCommon + kReflectNormals).c_str(),
+                              "NativeXRenderer reflections normals");
+  desc.Name = "NativeXRenderer reflections normals";
+  desc.Size = uint64_t(kCornerCells) * 16;
+  device_->CreateBuffer(desc, nullptr, &corners_);
+  if (trace && keep && blur && normals && reflect_constants_ && seen_ && corners_ && gloss_constants_) {
+    normals_.pso = CreateCompute(device_, "NativeXRenderer reflections normals", normals, {"RtPositions", "RtMarks"});
     reflect_keep_.pso = CreateCompute(device_, "NativeXRenderer reflections seen places", keep,
                                       {"rt_scene", "scene_depth", "scene_color"}, {"scene_depth", "scene_color"});
     reflect_blur_.pso = CreateCompute(device_, "NativeXRenderer reflections blur", blur, {"reflection", "out_result"},
                                       {"reflection"});
     reflect_.pso = CreateCompute(device_, "NativeXRenderer reflections", trace,
-                                 {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions"},
-                                 {"scene_depth", "scene_color"});
+                                 {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions", "RtMarks",
+                                  "scene_gloss"},
+                                 {"scene_depth", "scene_color", "scene_gloss"});
   }
-  if (reflect_.pso && reflect_keep_.pso && reflect_blur_.pso) {
+  if (reflect_.pso && reflect_keep_.pso && reflect_blur_.pso && normals_.pso) {
+    SetStatic(normals_.pso, "RtReflect", reflect_constants_);
+    SetStatic(normals_.pso, "RtCorners", corners_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+    normals_.pso->CreateShaderResourceBinding(&normals_.srb, true);
     SetStatic(reflect_.pso, "RtSeen", seen_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
     SetStatic(reflect_keep_.pso, "RtSeen", seen_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
     SetStatic(reflect_keep_.pso, "RtReflect", reflect_constants_);
@@ -923,7 +1131,9 @@ bool RayTracing::InitializeReflections() {
     SetStatic(reflect_.pso, "RtReflect", reflect_constants_);
     SetStatic(reflect_blur_.pso, "RtReflect", reflect_constants_);
     reflect_blur_.pso->CreateShaderResourceBinding(&reflect_blur_.srb, true);
-    if (reflect_blur_.srb && reflect_keep_.srb) reflect_.pso->CreateShaderResourceBinding(&reflect_.srb, true);
+    if (reflect_blur_.srb && reflect_keep_.srb && normals_.srb) {
+      reflect_.pso->CreateShaderResourceBinding(&reflect_.srb, true);
+    }
   }
   if (!reflects()) {
     REXLOG_ERROR("[native_x_renderer] the floor's reflections could not be set up: off");
@@ -931,6 +1141,42 @@ bool RayTracing::InitializeReflections() {
   }
   REXLOG_INFO("[native_x_renderer] the floor's reflections with rays through the view's scene (D-next-14)");
   return true;
+}
+
+// The view's specular maps into gloss_, alpha 1 where a draw has one.
+void RayTracing::DrawGloss(IDeviceContext* context, ITextureView* depth, uint32_t width, uint32_t height) {
+  ITextureView* target = gloss_->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  context->SetRenderTargets(1, &target, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  const float none[4] = {};
+  context->ClearRenderTarget(target, none, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  for (const Draw& draw : built_view_->draws) {
+    const Gloss& gloss = draw.gloss;
+    if (!gloss.pipeline) continue;
+    const uint8_t* data = built_view_->data.data() + draw.data;
+    if (draw.float_size) Upload(context, gloss.pipeline->float_constants, data, draw.float_size);
+    data += draw.float_size;
+    for (size_t i = 0; i < constants_.size(); ++i) {
+      Upload(context, constants_[i], data, sizes_[i]);
+      data += sizes_[i];
+    }
+    GlossConstants constants{};
+    std::memcpy(constants.color, gloss.color, sizeof(constants.color));
+    std::memcpy(constants.depth_unpack, gloss_depth_unpack_.data(), sizeof(constants.depth_unpack));
+    Upload(context, gloss_constants_, &constants, sizeof(constants));
+    IShaderResourceBinding* srb = gloss.pipeline->srb;
+    Set(srb, SHADER_TYPE_PIXEL, "gloss_map", gloss.map.RawPtr());
+    Set(srb, SHADER_TYPE_PIXEL, "scene_depth", depth);
+    context->SetPipelineState(gloss.pipeline->pso);
+    context->SetViewports(1, &gloss.viewport, width, height);
+    context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (draw.index_buffer) {
+      context->SetIndexBuffer(draw.index_buffer, draw.index_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      context->DrawIndexed({draw.vertex_count, draw.index_16bit ? VT_UINT16 : VT_UINT32, DRAW_FLAG_NONE});
+    } else {
+      context->Draw({draw.vertex_count, DRAW_FLAG_NONE});
+    }
+  }
+  context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
 }
 
 void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, ITextureView* color_srv,
@@ -945,6 +1191,10 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
       return;
     }
   }
+  if (!ResultTexture(gloss_, "NativeXRenderer reflections specular maps", target.Width, target.Height,
+                     TEX_FORMAT_RGBA8_UNORM)) {
+    return;
+  }
   ReflectConstants constants{};
   constants.ray[0] = camera.tan_half_fov_x;
   constants.ray[1] = camera.tan_half_fov_y;
@@ -955,14 +1205,27 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   constants.depth_unpack[2] = z_min;
   constants.depth_unpack[3] = z_max != z_min ? 1.0f / (z_max - z_min) : 1.0f;
   std::memcpy(constants.world, world.data(), sizeof(constants.world));
+  std::copy(std::begin(constants.depth_unpack), std::end(constants.depth_unpack), gloss_depth_unpack_.begin());
   constants.strength = strength;
   constants.views = ++reflect_views_;
   constants.size[0] = target.Width;
   constants.size[1] = target.Height;
-  constants.step = 1;
   constants.debug = debug_ == Debug::kReflections ? 1 : 0;
-  Upload(context, reflect_constants_, &constants, sizeof(constants));
+  constants.triangles = built_triangles_;
   context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+  DrawGloss(context, depth, target.Width, target.Height);
+  Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  Set(normals_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
+  context->SetPipelineState(normals_.pso);
+  for (uint32_t step = 0; step < 3; ++step) {
+    constants.step = step;
+    Upload(context, reflect_constants_, &constants, sizeof(constants));
+    // The transition is the barrier between the steps: each reads what the one before wrote.
+    context->CommitShaderResources(normals_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->DispatchCompute(DispatchComputeAttribs(((step ? built_triangles_ : kCornerCells) + 127) / 128, 1, 1));
+  }
+  constants.step = 1;
+  Upload(context, reflect_constants_, &constants, sizeof(constants));
   auto run = [&](Pass& pass, ITexture* out) {
     Set(pass.srb, SHADER_TYPE_COMPUTE, "out_result", out->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     context->SetPipelineState(pass.pso);
@@ -978,6 +1241,8 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   context->CommitShaderResources(reflect_keep_.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   context->DispatchCompute(DispatchComputeAttribs((target.Width + 31) / 32, (target.Height + 31) / 32, 1));
   Set(reflect_.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  Set(reflect_.srb, SHADER_TYPE_COMPUTE, "RtMarks", marks_->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE));
+  Set(reflect_.srb, SHADER_TYPE_COMPUTE, "scene_gloss", gloss_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
   run(reflect_, reflections_[0]);
   for (uint32_t pass = 0; pass < 2; ++pass) {
     constants.step = pass + 1;

@@ -1522,7 +1522,27 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
 
   // D-next-12: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
   if (ray_tracing_ && !waiting_for_scene_ && output_sized && state.depth_write) {
-    AddToScene(*vertex_shader, vertex_modification.value, primitives, index_buffer, index_offset, index_type);
+    bool shiny = false, mapped = false, marked = false;
+    if (pixel_shader) {
+      for (const auto& binding : pixel_shader->GetTextureBindingsAfterTranslation()) {
+        shiny = shiny || binding.dimension == xenos::FetchOpDimension::kCube;
+        mapped = mapped || (specular_map_.texture && binding.fetch_constant == specular_map_.texture);
+        marked = marked || binding.fetch_constant == specular_map_.marker;
+      }
+    }
+    RayTracing::Gloss gloss;
+    if (mapped && marked && ray_tracing_->reflects() && (interpolator_mask >> specular_map_.interpolator & 1)) {
+      gloss.map = textures_->View(specular_map_.texture, regs.GetTextureFetch(specular_map_.texture),
+                                  xenos::FetchOpDimension::k2D, false);
+      gloss.shader = host_vertex_shader;
+      // The translator numbers the interpolators in use one after another.
+      gloss.location = uint32_t(std::popcount(interpolator_mask & ((1u << specular_map_.interpolator) - 1)));
+      std::memcpy(gloss.color, &regs[rg::XE_GPU_REG_SHADER_CONSTANT_000_X + (256 + specular_map_.color) * 4],
+                  sizeof(gloss.color));
+      gloss.viewport = viewport;
+    }
+    AddToScene(*vertex_shader, vertex_modification.value, primitives, index_buffer, index_offset, index_type, shiny,
+               gloss);
   }
 
   // Object motion (D48): the main view's draws that write depth, matched with the last frame's; those that
@@ -1574,7 +1594,8 @@ void DrawPath::PrepareMemoryForRead() { memory_->PrepareForRead(); }
 
 void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                           const rg::PrimitiveProcessor::ProcessingResult& primitives, IBuffer* index_buffer,
-                          uint64_t index_offset, VALUE_TYPE index_type) {
+                          uint64_t index_offset, VALUE_TYPE index_type, bool shiny,
+                          const RayTracing::Gloss& gloss) {
   const bool strip = primitives.host_primitive_type == xenos::PrimitiveType::kTriangleStrip;
   if ((!strip && primitives.host_primitive_type != xenos::PrimitiveType::kTriangleList) ||
       primitives.host_vertex_shader_type != rg::Shader::HostVertexShaderType::kVertex) {
@@ -1615,6 +1636,8 @@ void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modifi
   draw.index_offset = index_offset;
   draw.index_16bit = index_type == VT_UINT16;
   draw.strip = strip;
+  draw.shiny = shiny;
+  draw.gloss = gloss;
   draw.restart = primitives.host_primitive_reset_enabled;
   draw.vertex_count = primitives.host_draw_vertex_count;
   draw.view_scale[0] = camera.tan_half_fov_x;
