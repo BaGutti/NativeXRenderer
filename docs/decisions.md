@@ -7614,3 +7614,25 @@ leaves its own blur out of its composite while the call returns true.
 **The view's camera (D178) is now the one most of its draws have,** not its first draw's. GH Warriors of Rock draws a
 few objects (5 of some 400 draws) with a projection of their own, planes at 0.3 and 30 for 0.1 and 500, and in some
 frames one of them comes first: everything was then read as far and the whole picture blurred for that frame.
+
+## D-next-25 — Packs of HD textures, read as they are drawn (2026-12-27)
+
+**Decision:** `native_x_renderer_hd_textures` (off by default, at once while the game runs) draws the game's textures
+from a pack, `native_x_renderer_hd_textures_folder`: BC7 DDS files with their mips, named by D176's hash
+(`src/hd_textures.cpp`).
+- **Listed once**, on a worker thread, when first turned on. A file is read by one of two workers the first time its
+  texture is drawn; until it is ready the game's own is drawn. At most 24 MB are made textures in one frame.
+- **A budget of memory**, `native_x_renderer_hd_textures_memory`, or a quarter of the card's (512 to 6144 MB). Above
+  7/8 of it, textures not drawn in the last 120 frames go, those drawn longest ago first; above half, files are read
+  without their largest level; with everything in use no more are read.
+- **A texture sampled without its mips** (the fetch constant's base map filter: menus, the HUD) gets a view of the
+  level at most twice its own size: a four times larger one would skip texels and shimmer.
+- D176's images and D177's choices win over the pack.
+
+**Why:** D176 decodes every image at the start and keeps it as RGBA8. That suits a few pictures; a trial with 303
+textures took 8.6 s and some 2.3 GB more memory. GH Warriors of Rock with its imported characters has 13,700.
+
+**The pack** is made by the game's own tool (GHWoRRecomp's `scripts/hd_textures`), as it needs the game's files.
+
+**Limits:** D176's: flat DXT textures with the guest's components only, so not the normal maps (DXN). The first frames
+of a texture are the game's own.

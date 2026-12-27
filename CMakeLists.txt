@@ -164,6 +164,7 @@ add_library(native_x_renderer STATIC
     src/gamma.cpp
     src/guest_textures.cpp
     src/texture_replacements.cpp
+    src/hd_textures.cpp
     src/queries.cpp
     src/storage.cpp
     src/pipeline_list.cpp

@@ -32,6 +32,7 @@
 #include "RefCntAutoPtr.hpp"
 #include "RenderDevice.h"
 #include "ShaderResourceBinding.h"
+#include "hd_textures.h"
 #include "texture_replacements.h"
 #include "Texture.h"
 #include "TextureView.h"
@@ -111,6 +112,7 @@ class GuestTextures final : public rex::gpu::TextureCache {
     Diligent::IShaderResourceVariable* constants = nullptr;
   };
 
+  const rex::xenos::RegisterFile& registers_;
   GuestMemory& memory_;
   ResolvedTextures& resolved_;
   Diligent::IRenderDevice* device_;
@@ -127,6 +129,7 @@ class GuestTextures final : public rex::gpu::TextureCache {
   Stats stats_;
   // Images that replace guest textures by their base level's hash: D176's folder and D177's choices of the game.
   std::unique_ptr<TextureReplacements> replacements_;
+  HdTextures hd_textures_;  // D-next-25
 };
 
 }  // namespace native_x_renderer

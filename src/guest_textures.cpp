@@ -362,6 +362,7 @@ class GuestTextures::HostTexture final : public rg::TextureCache::Texture {
 GuestTextures::GuestTextures(const rg::RegisterFile& registers, GuestMemory& memory, ResolvedTextures& resolved,
                              IRenderDevice* device, RecordQueue& queue)
     : TextureCache(registers, *internal::Guest().settings, memory, 1, 1),
+      registers_(registers),
       memory_(memory),
       resolved_(resolved),
       device_(device),
@@ -442,6 +443,7 @@ bool GuestTextures::Initialize() {
   // D176's folder, if any, and D177's choices of the game, at any time.
   replacements_ = std::make_unique<TextureReplacements>();
   replacements_->Initialize(device_);
+  hd_textures_.Initialize(device_);
   return true;
 }
 
@@ -501,6 +503,9 @@ ITextureView* GuestTextures::GetView(uint32_t fetch_constant, xenos::FetchOpDime
       binding->key.dimension == xenos::DataDimension::k2DOrStacked &&
       GetHostFormat(binding->key).swizzle == REXGPU_SWIZZLE_RGBA) {
     if (ITextureView* replacement = replacements_->Find(*texture->base_hash)) return replacement;
+    // D-next-25: a pack's texture. One sampled without its mips takes a level near its own size.
+    const bool base_only = registers_.GetTextureFetch(fetch_constant).mip_filter == xenos::TextureFilter::kBaseMap;
+    if (ITextureView* hd = hd_textures_.Find(*texture->base_hash, base_only ? binding->key.GetWidth() : 0)) return hd;
   }
   // A signed binding reads the same bits as signed normalized values, as the SDK's Vulkan backend does (D85). The
   // unsigned view there turned negative values into large positive ones: Kameo's smoke distortion map (8_8, signed)
@@ -515,6 +520,7 @@ void GuestTextures::BeginFrame(uint64_t frame, uint64_t completed_frame) {
   TextureCache::BeginFrame();
   ++generation_;  // the textures are marked used again in the new submission (D83)
   if (replacements_) replacements_->BeginFrame();  // D176: the images decoded since, made textures
+  hd_textures_.BeginFrame();
 }
 
 uint32_t GuestTextures::GetHostFormatSwizzle(TextureKey key) const { return GetHostFormat(key).swizzle; }
