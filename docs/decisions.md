@@ -7706,8 +7706,8 @@ color are the same white, a flare is a flat patch.
 - 5.56 and 5.82 ms of graphics card a frame in a still shot. In play it held 165 FPS.
 - 493 patched shaders, all valid for `spirv-val`.
 
-**Limits:** white itself comes out a little below (0.93). With the reduced targets of an upscaling mode since D-next-30. HDR output
-is another matter: this stays within the 8 bits the game's screen effects work in.
+**Limits:** white itself comes out a little below (0.93). With the reduced targets of an upscaling mode since D-next-30.
+HDR output is another matter: this stays within the 8 bits the game's screen effects work in.
 
 ## D-next-29 — AMD FSR 4 on Linux, behind the `fsr_*` modes (2026-12-27)
 
@@ -7720,7 +7720,8 @@ Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor
 - Not fetched nor built here: `NATIVE_X_RENDERER_FSR4_LIBRARY` names one, copied beside the executable. Asked at startup
   whether it runs on the GPU; SMAA where it is missing or does not.
 - The jitter, the motion vectors and the place in the frame are D116's. The view's end brings the scene in floats
-  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native` (with the modes that upscale since D-next-30).
+  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native`
+  (with the modes that upscale since D-next-30).
 - The device enables what its shaders need, only with an `fsr_*` mode and as the GPU has it: 8-bit float cooperative
   matrices (RDNA 4), integer dot products (the network for other GPUs), the Vulkan memory model, variable pointers,
   subgroup size control, 8 and 16-bit types, extended storage image formats.
