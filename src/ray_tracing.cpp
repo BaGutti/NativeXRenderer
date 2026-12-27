@@ -25,7 +25,8 @@ struct RayTracing::ReflectConstants {
   float strength;
   uint32_t views, triangles, history;  // history: the last view's bounced light can be used (D-next-16)
   float last_world[3][4], last_ray[4];
-  float bounce, shadows, pad[2];
+  float bounce, shadows;
+  uint32_t sparse, pad;  // sparse: every second pixel sends a reflection ray (D-next-27)
 };
 
 namespace {
@@ -178,6 +179,7 @@ constexpr char kReflectCommon[] = R"(
 layout(std140, binding = 0) uniform RtReflect {
   vec4 ray; vec4 depth_unpack; vec4 world[3]; uvec2 size; uint step_size; uint debug; float strength; uint views;
   uint triangles; uint history; vec4 last_world[3]; vec4 last_ray; float bounce; float shadows;
+  uint sparse;  // D-next-27
 };
 struct Seen { uint key, color, view, pad; };
 const uint kCells = 1u << 20;
@@ -418,6 +420,7 @@ vec3 CornerNormal(uint mark) {
 }
 void main() {
   ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (sparse != 0u) pixel.x = pixel.x * 2 + int((uint(pixel.y) + views) & 1u);
   if (any(greaterThanEqual(uvec2(pixel), size))) return;
   vec4 result = vec4(0.0);
   float spread = 0.0;
@@ -503,6 +506,44 @@ void main() {
 }
 )";
 
+// D-next-27. The pixels between the checkerboard's (sparse): the mean of the four beside, all of which sent rays, at
+// about the same depth.
+constexpr char kReflectFill[] = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D scene_depth;
+layout(rgba16f, binding = 2) uniform image2D out_result;
+layout(r16f, binding = 3) uniform image2D out_spread;
+float ViewDepth(ivec2 pixel) {
+  float d = (texelFetch(scene_depth, pixel, 0).x - depth_unpack.z) * depth_unpack.w;
+  float z = depth_unpack.x / (depth_unpack.y - d);
+  return z > 0.0 && z < ray.w * 0.999 ? z : 0.0;
+}
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  pixel.x = pixel.x * 2 + int((uint(pixel.y) + views + 1u) & 1u);
+  if (any(greaterThanEqual(uvec2(pixel), size))) return;
+  float depth = ViewDepth(pixel), weights = 0.0, wide = 0.0;
+  vec3 sum = vec3(0.0);
+  bool any_mirrors = false;
+  if (depth > 0.0) {
+    for (int i = 0; i < 4; ++i) {
+      ivec2 at = pixel + (i < 2 ? ivec2(i * 2 - 1, 0) : ivec2(0, i * 2 - 5));
+      if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(size)))) continue;
+      float beside = ViewDepth(at);
+      if (beside <= 0.0) continue;
+      float weight = exp(-abs(depth / beside - 1.0) * 40.0) + 1e-4;
+      vec4 near = imageLoad(out_result, at);
+      if (near.a > 0.0) any_mirrors = true;
+      sum += near.rgb * weight;
+      wide += imageLoad(out_spread, at).x * weight;
+      weights += weight;
+    }
+  }
+  imageStore(out_result, pixel, any_mirrors ? vec4(sum / weights, depth) : vec4(0.0));
+  imageStore(out_spread, pixel, vec4(any_mirrors ? wide / weights : 0.0));
+}
+)";
+
 // The rays' noise away: a 5x5 filter among the floor's pixels of about the same depth, twice (steps of 1 and 2), no
 // wider than the pixel's own reflection is smeared: near what it mirrors it stays sharp (D-next-18).
 constexpr char kReflectBlur[] = R"(
@@ -581,57 +622,76 @@ constexpr char kBounceMain[] = R"(
 layout(binding = 10) uniform sampler2D known_surface;  // the shadows' of this view, where step_size is 1
 const float kViews = 24.0;  // averaged at the most
 void main() {
-  ivec2 place = ivec2(gl_GlobalInvocationID.xy);
-  ivec2 pixel = place * 2;
-  if (any(greaterThanEqual(uvec2(pixel), size))) return;
-  vec4 result = vec4(0.0), surface = vec4(0.0);
-  float depth = ViewDepth(pixel);
-  if (depth > 0.0) {
-    vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
-    vec3 normal = vec3(0.0);
-    if (step_size == 1u) {
-      normal = texelFetch(known_surface, place, 0).xyz;
-    } else {
-      rayQueryEXT query;
-      float tolerance = max(depth * 0.02, 0.02);
-      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
-                            depth + tolerance);
-      while (rayQueryProceedEXT(query)) {}
-      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-        uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
-        vec3 a = positions[first].xyz;
-        normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
-        if (dot(normal, direction) > 0.0) normal = -normal;
+  // D-next-27. Two pixels beside each other an invocation: where both were seen a while one of them is lit anew, so
+  // that no invocation waits for another's ray.
+  ivec2 places[2];
+  vec4 lasts[2];
+  vec3 normals[2], points[2];
+  uint due = 0u;
+  for (int k = 0; k < 2; ++k) {
+    ivec2 place = ivec2(int(gl_GlobalInvocationID.x) * 2 + k, int(gl_GlobalInvocationID.y));
+    ivec2 pixel = place * 2;
+    if (any(greaterThanEqual(uvec2(pixel), size))) continue;
+    vec4 result = vec4(0.0), surface = vec4(0.0);
+    float depth = ViewDepth(pixel);
+    if (depth > 0.0) {
+      vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
+      vec3 normal = vec3(0.0);
+      if (step_size == 1u) {
+        normal = texelFetch(known_surface, place, 0).xyz;
       } else {
-        normal = DepthNormal(pixel, depth);
+        rayQueryEXT query;
+        float tolerance = max(depth * 0.02, 0.02);
+        rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
+                              depth + tolerance);
+        while (rayQueryProceedEXT(query)) {}
+        if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+          uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
+          vec3 a = positions[first].xyz;
+          normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
+          if (dot(normal, direction) > 0.0) normal = -normal;
+        } else {
+          normal = DepthNormal(pixel, depth);
+        }
+      }
+      if (dot(normal, normal) > 0.5) {
+        surface = vec4(normal, depth);
+        // A place seen a while is lit anew every second view, a checkerboard of them in each.
+        vec4 last = Last(ToWorld(direction * depth));
+        if (last.a >= 8.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
+          result = last;
+        } else {
+          places[k] = place;
+          lasts[k] = last;
+          normals[k] = normal;
+          points[k] = direction * depth;
+          due |= 1u << k;
+        }
       }
     }
-    if (dot(normal, normal) > 0.5) {
-      // A place seen a while is lit anew every second view, a checkerboard of them in each.
-      vec4 last = Last(ToWorld(direction * depth));
-      if (last.a >= 8.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
-        result = last;
-      } else {
-        vec3 origin = direction * depth + normal * (depth * 0.001 + 0.004);
-        float up = Noise(vec2(place), 0.61803399) * 2.0 - 1.0;
-        float around = 6.2831853 * Noise(vec2(place) + vec2(13.0, 71.0), 0.75487767);
-        vec3 towards = normal * 1.001 + vec3(sqrt(1.0 - up * up) * vec2(cos(around), sin(around)), up);
-        float far;
-        vec3 light = min(Incoming(origin, normalize(towards), vec3(up, around, up * 7.31) + 0.5, far), vec3(4.0));
-        // What is near counts more than it would: the game's own ambient light has the far part, and all of it again
-        // would gray the view.
-        light /= 1.0 + far * far * (1.0 / 64.0);
-        // D-next-21. What is nearer than the view's depths tell apart is a surface's own other side: the lips from
-        // inside a mouth, whose lit skin is outside.
-        light *= smoothstep(0.03, 0.15, far);
-        float count = min(last.a + 1.0, kViews);
-        result = vec4(mix(last.rgb, light, 1.0 / count), count);
-      }
-      surface = vec4(normal, depth);
-    }
+    imageStore(out_surface, place, surface);
+    if ((due >> k & 1u) == 0u) imageStore(out_result, place, result);
   }
-  imageStore(out_result, place, result);
-  imageStore(out_surface, place, surface);
+  while (due != 0u) {
+    int k = findLSB(due);
+    due &= due - 1u;
+    vec2 place = vec2(places[k]);
+    vec3 normal = normals[k];
+    vec3 origin = points[k] + normal * (points[k].z * 0.001 + 0.004);
+    float up = Noise(place, 0.61803399) * 2.0 - 1.0;
+    float around = 6.2831853 * Noise(place + vec2(13.0, 71.0), 0.75487767);
+    vec3 towards = normal * 1.001 + vec3(sqrt(1.0 - up * up) * vec2(cos(around), sin(around)), up);
+    float far;
+    vec3 light = min(Incoming(origin, normalize(towards), vec3(up, around, up * 7.31) + 0.5, far), vec3(4.0));
+    // What is near counts more than it would: the game's own ambient light has the far part, and all of it again
+    // would gray the view.
+    light /= 1.0 + far * far * (1.0 / 64.0);
+    // D-next-21. What is nearer than the view's depths tell apart is a surface's own other side: the lips from
+    // inside a mouth, whose lit skin is outside.
+    light *= smoothstep(0.03, 0.15, far);
+    float count = min(lasts[k].a + 1.0, kViews);
+    imageStore(out_result, places[k], vec4(mix(lasts[k].rgb, light, 1.0 / count), count));
+  }
 }
 )";
 
@@ -643,60 +703,77 @@ const float kViews = 10.0;   // averaged at the most
 const float kWide = 0.055;   // a light's radius at a distance of 1
 const float kFar = 7.0;      // what is farther up casts none: the venue's roof and rig
 void main() {
-  ivec2 place = ivec2(gl_GlobalInvocationID.xy);
-  ivec2 pixel = place * 2;
-  if (any(greaterThanEqual(uvec2(pixel), size))) return;
-  vec4 result = vec4(0.0), surface = vec4(0.0);
-  float depth = ViewDepth(pixel);
-  if (depth > 0.0) {
-    vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
-    rayQueryEXT query;
-    float tolerance = max(depth * 0.02, 0.02);
-    rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
-                          depth + tolerance);
-    while (rayQueryProceedEXT(query)) {}
-    vec3 normal;
-    if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-      uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
-      vec3 a = positions[first].xyz;
-      normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
-      if (dot(normal, direction) > 0.0) normal = -normal;
-    } else {
-      normal = DepthNormal(pixel, depth);
-    }
-    if (dot(normal, normal) > 0.5) {
-      surface = vec4(normal, depth);
-      vec4 last = Last(ToWorld(direction * depth));
-      // As the bounced light: a place seen a while in every second view, a checkerboard.
-      if (last.a >= 4.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
-        result = last;
+  // Two pixels an invocation, as the bounced light.
+  ivec2 places[2];
+  vec4 lasts[2];
+  vec3 normals[2], points[2];
+  uint due = 0u;
+  rayQueryEXT query;
+  for (int k = 0; k < 2; ++k) {
+    ivec2 place = ivec2(int(gl_GlobalInvocationID.x) * 2 + k, int(gl_GlobalInvocationID.y));
+    ivec2 pixel = place * 2;
+    if (any(greaterThanEqual(uvec2(pixel), size))) continue;
+    vec4 result = vec4(0.0), surface = vec4(0.0);
+    float depth = ViewDepth(pixel);
+    if (depth > 0.0) {
+      vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
+      float tolerance = max(depth * 0.02, 0.02);
+      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, vec3(0.0), depth - tolerance, direction,
+                            depth + tolerance);
+      while (rayQueryProceedEXT(query)) {}
+      vec3 normal;
+      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
+        vec3 a = positions[first].xyz;
+        normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
+        if (dot(normal, direction) > 0.0) normal = -normal;
       } else {
-        float count = min(last.a + 1.0, kViews);
-        float shade = 0.0;
-        vec3 origin = direction * depth + normal * (depth * 0.001 + 0.006);
-        for (int i = 0; i < 2; ++i) {
-          // In the world's space, where the light is.
-          vec3 light = normalize(i == 0 ? vec3(0.75, 1.0, 0.55) : vec3(-0.55, 1.0, -0.75));
-          vec3 across = normalize(cross(light, vec3(0.0, 0.0, 1.0)));
-          float around = 6.2831853 * (Noise(vec2(place), 0.61803399) + float(i) * 0.5);
-          float out_from = kWide * sqrt(Noise(vec2(place) + vec2(13.0, 71.0) + float(i) * 37.0, 0.75487767));
-          vec3 there = normalize(light + (across * cos(around) + cross(light, across) * sin(around)) * out_from);
-          vec3 towards = vec3(dot(world[0].xyz, there), dot(world[1].xyz, there), dot(world[2].xyz, there));
-          // A surface turned away from it has no light of it to lose.
-          float facing = smoothstep(0.05, 0.5, dot(normal, towards));
-          if (facing <= 0.0) continue;
-          rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.0, towards, kFar);
-          while (rayQueryProceedEXT(query)) {}
-          if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-            shade += facing * 0.5 * (1.0 - smoothstep(0.6, 1.0, rayQueryGetIntersectionTEXT(query, true) / kFar));
-          }
+        normal = DepthNormal(pixel, depth);
+      }
+      if (dot(normal, normal) > 0.5) {
+        surface = vec4(normal, depth);
+        vec4 last = Last(ToWorld(direction * depth));
+        // As the bounced light: a place seen a while in every second view, a checkerboard.
+        if (last.a >= 4.0 && ((uint(place.x + place.y) + views) & 1u) == 0u) {
+          result = last;
+        } else {
+          places[k] = place;
+          lasts[k] = last;
+          normals[k] = normal;
+          points[k] = direction * depth;
+          due |= 1u << k;
         }
-        result = vec4(vec3(mix(last.r, shade, 1.0 / count)), count);
       }
     }
+    imageStore(out_surface, place, surface);
+    if ((due >> k & 1u) == 0u) imageStore(out_result, place, result);
   }
-  imageStore(out_result, place, result);
-  imageStore(out_surface, place, surface);
+  while (due != 0u) {
+    int k = findLSB(due);
+    due &= due - 1u;
+    vec2 place = vec2(places[k]);
+    float count = min(lasts[k].a + 1.0, kViews);
+    float shade = 0.0;
+    vec3 origin = points[k] + normals[k] * (points[k].z * 0.001 + 0.006);
+    for (int i = 0; i < 2; ++i) {
+      // In the world's space, where the light is.
+      vec3 light = normalize(i == 0 ? vec3(0.75, 1.0, 0.55) : vec3(-0.55, 1.0, -0.75));
+      vec3 across = normalize(cross(light, vec3(0.0, 0.0, 1.0)));
+      float around = 6.2831853 * (Noise(place, 0.61803399) + float(i) * 0.5);
+      float out_from = kWide * sqrt(Noise(place + vec2(13.0, 71.0) + float(i) * 37.0, 0.75487767));
+      vec3 there = normalize(light + (across * cos(around) + cross(light, across) * sin(around)) * out_from);
+      vec3 towards = vec3(dot(world[0].xyz, there), dot(world[1].xyz, there), dot(world[2].xyz, there));
+      // A surface turned away from it has no light of it to lose.
+      float facing = smoothstep(0.05, 0.5, dot(normals[k], towards));
+      if (facing <= 0.0) continue;
+      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.0, towards, kFar);
+      while (rayQueryProceedEXT(query)) {}
+      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+        shade += facing * 0.5 * (1.0 - smoothstep(0.6, 1.0, rayQueryGetIntersectionTEXT(query, true) / kFar));
+      }
+    }
+    imageStore(out_result, places[k], vec4(vec3(mix(lasts[k].r, shade, 1.0 / count)), count));
+  }
 }
 )";
 
@@ -1434,6 +1511,16 @@ bool RayTracing::InitializeReflections() {
                                       {"rt_scene", "scene_depth", "scene_color"}, {"scene_depth", "scene_color"});
     reflect_blur_.pso = CreateCompute(device_, "NativeXRenderer reflections blur", blur,
                                       {"reflection", "spreads", "out_result"}, {"reflection", "spreads"});
+    if (auto fill = CreateShader(device_, SHADER_TYPE_COMPUTE,
+                                 (std::string("#version 450\n") + kReflectCommon + kReflectFill).c_str(),
+                                 "NativeXRenderer reflections between")) {
+      reflect_fill_.pso = CreateCompute(device_, "NativeXRenderer reflections between", fill,
+                                        {"scene_depth", "out_result", "out_spread"}, {"scene_depth"});
+      if (reflect_fill_.pso) {
+        SetStatic(reflect_fill_.pso, "RtReflect", reflect_constants_);
+        reflect_fill_.pso->CreateShaderResourceBinding(&reflect_fill_.srb, true);
+      }
+    }
     reflect_.pso = CreateCompute(device_, "NativeXRenderer reflections", trace,
                                  {"rt_scene", "scene_depth", "scene_color", "out_result", "RtPositions", "RtMarks",
                                   "scene_gloss", "out_spread"},
@@ -1577,7 +1664,7 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   constants.step = known ? 1 : 0;
   Set(bounce_.srb, SHADER_TYPE_COMPUTE, "known_surface",
       srv(known ? known : bounce_surface_[bounce_turn_ ^ 1].RawPtr()));
-  run(bounce_, light, width, height);
+  run(bounce_, light, (width + 1) / 2, height);
   Set(bounce_blur_.srb, SHADER_TYPE_COMPUTE, "surfaces", srv(surface));
   for (uint32_t pass = 0; pass < 3; ++pass) {
     constants.step = 1u << pass;
@@ -1626,7 +1713,7 @@ bool RayTracing::TraceShadows(IDeviceContext* context, ReflectConstants& constan
   Set(shadow_.srb, SHADER_TYPE_COMPUTE, "out_surface", surface->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
   Set(shadow_.srb, SHADER_TYPE_COMPUTE, "last_light", srv(shadow_history_[shadow_turn_ ^ 1]));
   Set(shadow_.srb, SHADER_TYPE_COMPUTE, "last_surface", srv(shadow_surface_[shadow_turn_ ^ 1]));
-  run(shadow_, shade, width, height);
+  run(shadow_, shade, (width + 1) / 2, height);
   Set(bounce_blur_.srb, SHADER_TYPE_COMPUTE, "surfaces", srv(surface));
   for (uint32_t pass = 0; pass < 2; ++pass) {
     constants.step = 1u << pass;
@@ -1646,7 +1733,7 @@ bool RayTracing::TraceShadows(IDeviceContext* context, ReflectConstants& constan
 void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, ITextureView* color_srv,
                                  ITextureView* depth, const AmbientOcclusion::Camera& camera, float z_min,
                                  float z_max, const Matrix& world, float strength, float bounce,
-                                 float shadows) {
+                                 float shadows, bool sparse) {
   if (!built_triangles_ || !reflects() || !color || !color_srv || !depth) return;
   const TEXTURE_FORMAT format = color->GetDesc().Format;
   Pass* composite = CompositePass(format, debug_reflections() ? Blend::kReplace : Blend::kAdd);
@@ -1682,6 +1769,7 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   constants.debug = debug_ == Debug::kReflections ? 1 : debug_ == Debug::kBounce ? 2 : 0;
   constants.bounce = bounce;
   constants.shadows = shadows;
+  constants.sparse = sparse && reflect_fill_.srb ? 1 : 0;
   std::memcpy(constants.last_world, last_world_.data(), sizeof(constants.last_world));
   std::memcpy(constants.last_ray, last_ray_.data(), sizeof(constants.last_ray));
   std::memcpy(last_world_.data(), constants.world, sizeof(constants.world));
@@ -1689,11 +1777,12 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
   constants.triangles = built_triangles_;
   context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
   Upload(context, reflect_constants_, &constants, sizeof(constants));
-  auto run = [&](Pass& pass, ITexture* out) {
+  auto run = [&](Pass& pass, ITexture* out, uint32_t divide = 1) {
     Set(pass.srb, SHADER_TYPE_COMPUTE, "out_result", out->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     context->SetPipelineState(pass.pso);
     context->CommitShaderResources(pass.srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context->DispatchCompute(DispatchComputeAttribs((target.Width + 7) / 8, (target.Height + 7) / 8, 1));
+    const uint32_t across = (target.Width + divide - 1) / divide;
+    context->DispatchCompute(DispatchComputeAttribs((across + 7) / 8, (target.Height + 7) / 8, 1));
   };
   for (Pass* pass : {&reflect_keep_, &reflect_}) {
     Set(pass->srb, SHADER_TYPE_COMPUTE, "rt_scene", tlas_);
@@ -1734,7 +1823,12 @@ void RayTracing::DrawReflections(IDeviceContext* context, ITextureView* color, I
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "scene_gloss", gloss_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     Set(reflect_.srb, SHADER_TYPE_COMPUTE, "out_spread", spread_->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     Start(context, Part::kReflections);
-    run(reflect_, reflections_[0]);
+    run(reflect_, reflections_[0], constants.sparse ? 2 : 1);
+    if (constants.sparse) {
+      Set(reflect_fill_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+      Set(reflect_fill_.srb, SHADER_TYPE_COMPUTE, "out_spread", spread_->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+      run(reflect_fill_, reflections_[0], 2);
+    }
     Start(context, Part::kFilter);
     Set(reflect_blur_.srb, SHADER_TYPE_COMPUTE, "spreads", spread_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     for (uint32_t pass = 0; pass < 2; ++pass) {

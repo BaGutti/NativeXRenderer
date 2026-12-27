@@ -815,11 +815,16 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
     return false;
   }
   if (settings_.rays > 0) {
-    std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " +
-                       std::to_string(settings_.rays) + "\n" + kMain;
-    rays.replace(rays.find("#version 450"), 12, "#version 460\n#extension GL_EXT_ray_query : require");
-    if (!CreateComputePass(rays_, "NativeXRenderer ambient occlusion rays", rays, {"src_view_depth"},
-                           {"out_term", "rt_scene"}, true)) {
+    auto create = [&](Pass& pass, const char* name, int count) {
+      std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " + std::to_string(count) + "\n" + kMain;
+      rays.replace(rays.find("#version 450"), 12, "#version 460\n#extension GL_EXT_ray_query : require");
+      return CreateComputePass(pass, name, rays, {"src_view_depth"}, {"out_term", "rt_scene"}, true);
+    };
+    if (settings_.rays > 1 &&
+        !create(rays_fewer_, "NativeXRenderer ambient occlusion fewer rays", settings_.rays / 2)) {
+      rays_fewer_ = {};
+    }
+    if (!create(rays_, "NativeXRenderer ambient occlusion rays", settings_.rays)) {
       REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-13): from the depth");
       rays_ = {};
     } else {
@@ -968,7 +973,7 @@ void AmbientOcclusion::Dispatch(IDeviceContext* context, Pass& pass, uint32_t gr
 void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, ITextureView* color,
                              ITextureView* color_srv, ITextureView* depth, const Camera& camera, float z_min,
                              float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode,
-                             ITopLevelAS* scene) {
+                             ITopLevelAS* scene, bool fewer_rays) {
   if (!active_ || !color || !color_srv || !depth || !targets.depth) return;
   Pass* composite = CompositePass(color->GetDesc().Format);
   if (!composite) return;
@@ -1019,7 +1024,7 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
   const bool traced = scene && rays_.srb;  // D-next-13
-  Pass& occlusion = traced ? rays_ : main_;
+  Pass& occlusion = !traced ? main_ : fewer_rays && rays_fewer_.srb ? rays_fewer_ : rays_;
   if (traced) SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",

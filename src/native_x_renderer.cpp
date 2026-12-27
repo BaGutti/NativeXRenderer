@@ -132,6 +132,7 @@ bool DustReady() { return g_renderer && renderer::DustReady(); }
 bool SmokeReady() { return g_renderer && renderer::SmokeReady(); }
 bool DepthOfFieldReady() { return g_renderer && renderer::DepthOfFieldReady(); }
 bool BloomReady() { return g_renderer && renderer::BloomReady(); }
+void SetTargetFrameRate(double frames_per_second) { renderer::SetTargetFrameRate(frames_per_second); }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 

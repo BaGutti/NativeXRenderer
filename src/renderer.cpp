@@ -142,6 +142,9 @@ struct FinishedScene {
 FinishedScene g_finished;
 std::atomic<bool> g_dof_works{false};  // the last one asked for was drawn: the game leaves its own out
 WorldVote g_air_world;     // for both
+std::atomic<double> g_target_frame_rate{0.0};  // SetTargetFrameRate's, 0 not told
+bool g_lighter_rays = false;    // fewer rays in this view (D-next-27)
+uint32_t g_lighter_rays_frames = 0, g_lighter_rays_used = 0;  // views since it changed; with fewer, for the log
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
 float g_bounce = 0.0f;          // the bounced light's (D-next-16)
 float g_ray_shadows = 0.0f;     // the ray traced shadows' (D-next-17)
@@ -399,7 +402,7 @@ struct FrameStats {
 } g_stats;
 
 // GPU time per frame: a duration query around each frame's commands (from one Present to the next), read
-// when the query is reused, kQueries frames later. A query not finished by then is counted as late: the
+// as soon as it is finished. A query not finished when it is to be used again is counted as late: the
 // GPU is more than kQueries frames behind the CPU.
 class FrameTimer {
  public:
@@ -416,20 +419,26 @@ class FrameTimer {
   }
   void Begin(IDeviceContext* context) {
     if (!enabled_) return;
-    if (pending_[index_]) {
-      QueryDataDuration data;
+    {
       // Begin and End may run on the record thread (D154), Take on the renderer's.
       std::lock_guard<std::mutex> lock(mutex_);
-      if (queries_[index_]->GetData(&data, sizeof(data), true) && data.Frequency) {
-        double ms = double(data.Duration) * 1000.0 / double(data.Frequency);
-        total_ms_ += ms;
-        max_ms_ = std::max(max_ms_, ms);
-        ++frames_;
-        recent_ms_ = recent_ms_ > 0.0 ? recent_ms_ + (ms - recent_ms_) * 0.1 : ms;
-      } else {
-        ++late_;
+      // As soon as each is finished, in order: RecentMs is a few frames old, not kQueries (D-next-27).
+      while (pending_[read_]) {
+        QueryDataDuration data;
+        if (queries_[read_]->GetData(&data, sizeof(data), true) && data.Frequency) {
+          double ms = double(data.Duration) * 1000.0 / double(data.Frequency);
+          total_ms_ += ms;
+          max_ms_ = std::max(max_ms_, ms);
+          ++frames_;
+          recent_ms_ = recent_ms_ > 0.0 ? recent_ms_ + (ms - recent_ms_) * 0.1 : ms;
+        } else if (read_ == index_) {
+          ++late_;
+        } else {
+          break;
+        }
+        pending_[read_] = false;
+        read_ = (read_ + 1) % kQueries;
       }
-      pending_[index_] = false;
     }
     context->BeginQuery(queries_[index_]);
     active_ = true;
@@ -463,7 +472,7 @@ class FrameTimer {
   static constexpr uint32_t kQueries = 32;
   std::array<RefCntAutoPtr<IQuery>, kQueries> queries_;
   std::array<bool, kQueries> pending_{};
-  uint32_t index_ = 0;
+  uint32_t index_ = 0, read_ = 0;  // the next to begin; the oldest not read
   bool enabled_ = false, active_ = false;
   double total_ms_ = 0, max_ms_ = 0, recent_ms_ = 0;
   uint32_t frames_ = 0, late_ = 0;
@@ -1158,8 +1167,28 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
+// D-next-27: fewer rays while the graphics card needs nearly all of a frame's time at the rate the game told
+// (SetTargetFrameRate), whole again once there is room for them: the heavy shots of a venue keep the rate.
+void ChooseLighterRays() {
+  constexpr double kFrom = 0.88, kUntil = 0.74;  // of the frame's time; what is saved is less than what is between
+  constexpr uint32_t kAtLeast = 60;              // frames, so that a shot at the limit does not go back and forth
+  const double rate = g_target_frame_rate.load(std::memory_order_relaxed), gpu = g_timer.RecentMs();
+  if (g_lighter_rays_frames < kAtLeast) ++g_lighter_rays_frames;
+  if (!GetSettings().lighter_rays.Get() || rate <= 0.0 || gpu <= 0.0) {
+    g_lighter_rays = false;
+    return;
+  }
+  const double share = gpu * rate / 1000.0;
+  if (!g_lighter_rays ? share > kFrom : share < kUntil && g_lighter_rays_frames >= kAtLeast) {
+    g_lighter_rays = !g_lighter_rays;
+    g_lighter_rays_frames = 0;
+  }
+  if (g_lighter_rays) ++g_lighter_rays_used;
+}
+
 // D-next-13, D-next-14: the rays, ready since the start, are used while their settings are above 0.
 void ChooseRays() {
+  ChooseLighterRays();
   g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0;
   g_reflections = ReflectionsReady() ? float(std::clamp(GetSettings().reflections.Get(), 0.0, 4.0)) : 0.0f;
   g_bounce = BouncedLightReady() ? float(std::clamp(GetSettings().bounced_light.Get(), 0.0, 4.0)) : 0.0f;
@@ -1297,13 +1326,13 @@ void ExecuteDraw(const Command& c) {
           const bool rays = g_ao_rays;
           if (rays) BuildRayScene(camera, true);
           PassScope pass(PassTimer::kAmbientOcclusion);
-          Record([rays, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
+          Record([rays, fewer = g_lighter_rays, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
                   depth_srv = g_scene_depth->srv,
                   camera, z_min, z_max, frame = g_ao_frame++, temporal = g_temporal](IDeviceContext* context) {
             g_ambient_occlusion.CopySurfaces(context, *ao_targets, srv, depth_srv, true);
             g_ambient_occlusion.Apply(context, *ao_targets, view, srv, depth_srv, camera, z_min, z_max, frame,
                                       temporal, true, AmbientOcclusion::ApplyMode::kWhole,
-                                      rays ? g_ray_tracing.scene() : nullptr);
+                                      rays ? g_ray_tracing.scene() : nullptr, fewer);
             g_ambient_occlusion.KeepAppliedDepth(context, *ao_targets);
           });
           g_ao_at_copy = true;
@@ -2174,9 +2203,9 @@ void ApplyAmbientOcclusion() {
   if (g_ao_at_copy) ++g_ao_end_after_copy;
   Record([targets, view = color->view, srv = color->srv, depth_srv = depth->srv, camera, z_min, z_max,
           frame = g_ao_frame++, temporal = g_temporal, surfaces = g_ao_surfaces_copied, mode,
-          rays](IDeviceContext* context) {
+          rays, fewer = g_lighter_rays](IDeviceContext* context) {
     g_ambient_occlusion.Apply(context, *targets, view, srv, depth_srv, camera, z_min, z_max, frame, temporal,
-                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr);
+                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr, fewer);
   });
   ++g_ao_applied;
   // D159's log, when nothing else at the view's end counts it.
@@ -2203,9 +2232,10 @@ void ApplyReflections() {
   }
   PassScope pass(PassTimer::kReflections);
   Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world = g_ray_scene_world,
-          strength = g_reflections, bounce = g_bounce, shadows = g_ray_shadows](IDeviceContext* context) {
+          strength = g_reflections, bounce = g_bounce, shadows = g_ray_shadows,
+          sparse = g_lighter_rays](IDeviceContext* context) {
     g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength, bounce,
-                                  shadows);
+                                  shadows, sparse);
   });
   g_draw->TargetsChanged();
 }
@@ -3843,6 +3873,10 @@ bool SmokeReady() { return g_smoke.active(); }
 
 bool DepthOfFieldReady() { return g_dof.active(); }
 
+void SetTargetFrameRate(double frames_per_second) {
+  g_target_frame_rate.store(frames_per_second, std::memory_order_relaxed);
+}
+
 bool BloomReady() { return g_bloom.active(); }
 
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
@@ -4169,8 +4203,9 @@ void ExecuteFrameEnd(const Command& c) {
                   std::exchange(g_ao_end_after_copy, 0u));
     }
     if (g_ray_tracing.active()) {
-      REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-12): {}", frame,
-                  g_ray_tracing.TakeStats());
+      REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-12): {}; fewer rays in {} views "
+                  "(D-next-27)",
+                  frame, g_ray_tracing.TakeStats(), std::exchange(g_lighter_rays_used, 0u));
     }
     if (g_spatial) {
       REXLOG_INFO("[native_x_renderer] renderer: frame {}: the 3D view scaled up on its own (D174) {} times in {} "

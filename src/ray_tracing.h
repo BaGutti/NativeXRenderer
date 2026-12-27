@@ -135,7 +135,7 @@ class RayTracing {
   void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
                        Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
                        const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
-                       float strength, float bounce, float shadows);
+                       float strength, float bounce, float shadows, bool sparse);
 
   // For the log, since the last call.
   std::string TakeStats();
@@ -202,7 +202,7 @@ class RayTracing {
   std::array<std::atomic<uint64_t>, kCounters> pixels_{};
   Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
   std::map<std::pair<Diligent::TEXTURE_FORMAT, Blend>, Pass> composite_;
-  Pass reflect_, reflect_keep_, reflect_blur_;  // D-next-14
+  Pass reflect_, reflect_keep_, reflect_fill_, reflect_blur_;  // D-next-14
   Pass normals_;                                // D-next-15
   Diligent::RefCntAutoPtr<Diligent::IBuffer> marks_, corners_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> reflect_constants_, seen_;

@@ -7650,3 +7650,30 @@ ready (`SpreadBloom`, right after the bloom's passes: their last resolve is that
   brighter on average and dark clothes had a veil; moved, 3 %, and characters keep more contrast than with the game's.
 - What the game takes for bright, its colors and its strength stay the game's.
 - `ResolvedTextures::ShowInstead`: what samples a resolved texture gets another view, until its next resolve.
+
+## D-next-27 — The heavy shots keep the frame rate: fewer rays while they last (2026-12-27)
+
+**Symptom:** with all the effects on at 165 Hz (RX 9070 XT, 3.2 GHz and its whole 329 W), a shot that takes more than
+the 6.06 ms of a refresh is shown for two: a session in an imported Las Vegas averaged 145 FPS, its windows of 600
+frames between 114 and 165, the graphics card at 6 to 6.8 ms in the slow ones.
+
+**Decision:**
+- The bounced light and the shadows light anew half of the places seen a while, a checkerboard. An invocation a pixel
+  left half of each wave waiting for the other half's rays: an invocation now has two pixels beside each other, one of
+  which is lit. The same pixels with the same noise as before.
+- `SetTargetFrameRate`: the game tells the rate it wants to keep. While the graphics card's time goes over 88 % of a
+  frame's, the ambient occlusion sends half its rays and every second pixel the reflections' (those between take the
+  mean of the four beside, at about their depth, before the filter). All of them again under 74 %, 60 frames later at
+  the soonest. `native_x_renderer_lighter_rays`, on by default: it only acts with the ray tracing on.
+- The frames' GPU time is read as soon as it is known, not 32 frames later.
+
+**Tried and left:** the occlusion's slices from 9 to 3 where it has rays, 0.05 ms.
+
+**Results** (1920x1080, `ao` ultra, `ao_rays` 4, `reflections` 1, `bounced_light` 3, `ray_shadows` 1, `dust` 2,
+`smoke` 1, `depth_of_field` 1, `bloom` 1, `hd_textures`):
+- A still shot with the card kept busy: 5.75 ms a frame before; 5.58 with the pairs, 4.92 with fewer rays too (the
+  slices' 0.05 among them). Its pictures differ no more than two of the same setting, whose dust and smoke move.
+- 30 s of a song at 165 Hz, one run each, without and with fewer rays: Las Vegas 163.9 and 165.1 FPS, the 1 % low of the
+  slowest 600 frames 82 and 140; Everpop Awards 164.4 and 165.0, 82 and 136.
+
+**Limits:** in a venue near the limit throughout, the fewer rays are what is mostly seen.

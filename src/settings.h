@@ -310,6 +310,11 @@ class Settings final : public rex::SettingOwner {
                     "measured, 1.5 at most. 0: none, if this, the bounced light or the reflections are above 0 at "
                     "startup it can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
+  REX_SETTING(bool, lighter_rays, true,
+              "While the graphics card cannot keep the game's frame rate, half the ambient occlusion's and the "
+                    "reflections' rays (D-next-27); all of them again once it can. For a game that tells its frame "
+                    "rate. False: always all");
+  // renderer.cpp
   REX_SETTING(f64, dust, 0.0,
               "Dust that floats in the main 3D view's lights (D-next-22), lit by the view's own colors. Its strength, "
                     "1 as measured, 3 at most. 0: none; if it is above 0 at startup it can be turned off and on while "
@@ -555,6 +560,7 @@ inline constexpr struct {
     {"native_x_renderer_reflections", "native_x_renderer.reflections"},
     {"native_x_renderer_bounced_light", "native_x_renderer.bounced_light"},
     {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
+    {"native_x_renderer_lighter_rays", "native_x_renderer.lighter_rays"},
     {"native_x_renderer_dust", "native_x_renderer.dust"},
     {"native_x_renderer_smoke", "native_x_renderer.smoke"},
     {"native_x_renderer_depth_of_field", "native_x_renderer.depth_of_field"},

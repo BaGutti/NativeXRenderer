@@ -340,6 +340,10 @@ bool DepthOfFieldReady();
 // The same for the bloom (native_x_renderer_bloom, D-next-26).
 bool BloomReady();
 
+// The frames a second the game wants to keep (its limit, the display's rate; 0: none told). While the graphics card
+// cannot, the ray tracing sends fewer rays (native_x_renderer_lighter_rays, D-next-27). Any thread, at any time.
+void SetTargetFrameRate(double frames_per_second);
+
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,
 // below 1 for a taller one. The game's camera hooks widen its 16:9 views by it. 1 otherwise. Fixed when the
