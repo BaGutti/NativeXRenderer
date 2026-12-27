@@ -95,6 +95,7 @@ struct HostTarget {
   bool reduced = false;  // at the reduced scale (D49)
   bool shadow = false;   // a shadow map, at the shadow scale (D92)
   bool native = false;   // a reduced copy of the screen, at scale 1 (D127)
+  bool extended = false;  // the scene in floats, above white too (D-next-28)
   RenderScale scale;     // host pixels per guest pixel of this target
   uint64_t last_used = 0;  // the frame it was last drawn to, cleared or resolved from (D52)
   uint64_t written = 0;    // when it was last drawn to or cleared, in the renderer's order of writes (D95)
@@ -119,8 +120,8 @@ struct Freed {
 class RenderTargets {
  public:
   // The scale a host target is at: the render scale, the reduced one (D49), the shadow maps' (D92) or 1, the guest's
-  // (D127).
-  enum class Kind : uint8_t { kRender, kReduced, kShadow, kNative };
+  // (D127). kExtended: at the render scale, a k_8_8_8_8 color surface in floats (D-next-28).
+  enum class Kind : uint8_t { kRender, kReduced, kShadow, kNative, kExtended };
 
   void Initialize(Diligent::IRenderDevice* device, const RenderScale& scale);
   // The scale of the reduced targets (D49).
@@ -261,13 +262,14 @@ class ResolvedTextures {
   // scale (resolved from shadow maps, D92), with `native` at scale 1 (resolved through a reduced copy of the screen,
   // D127), with `reduced` at the reduced scale (resolved from a reduced target of a view over two frames, D159);
   // nullptr for an unknown format.
-  // With `volume` a 3D texture of `slices` depth (D-next-3).
+  // With `volume` a 3D texture of `slices` depth (D-next-3). With `extended` in floats what the format has in 8 bits
+  // (resolved from the scene in floats, D-next-28).
   ResolvedTexture* GetOrCreate(uint32_t address, uint32_t guest_format, uint32_t width, uint32_t height,
                                uint32_t slices, bool cube = false, bool shadow = false, bool native = false,
-                               bool reduced = false, bool volume = false);
+                               bool reduced = false, bool volume = false, bool extended = false);
   ResolvedTexture* Find(uint32_t address, uint32_t guest_format, uint32_t width, uint32_t height,
                         uint32_t slices, bool cube = false, bool shadow = false, bool native = false,
-                        bool reduced = false, bool volume = false);
+                        bool reduced = false, bool volume = false, bool extended = false);
   // The texture most recently resolved to `address`, whatever its format and size; with `cube`, only
   // among the cube textures, or only among the others. nullptr if that one was invalidated (D70): the guest
   // memory holds newer data.
@@ -326,8 +328,8 @@ class ResolvedTextures {
   Freed EndFrame(uint64_t unused_frames, uint64_t keep_bytes);
 
  private:
-  // Address, format, width, height, slices, cube, shadow, native, reduced, volume.
-  using Key = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool, bool, bool, bool, bool>;
+  // Address, format, width, height, slices, cube, shadow, native, reduced, volume, extended.
+  using Key = std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, bool, bool, bool, bool, bool, bool>;
   // The memory's invalidation callback: queues the range. `exact_range`: not a CPU write (an allocation, a
   // release, a protection change, a file read).
   static std::pair<uint32_t, uint32_t> OnMemoryInvalidated(void* context, uint32_t start, uint32_t length,

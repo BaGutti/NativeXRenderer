@@ -55,6 +55,12 @@ std::vector<uint32_t> MakeMotionVertexShader(const uint32_t* words, size_t word_
 // w_scale. Returns an empty vector for a module this cannot patch.
 std::vector<uint32_t> MakePositionComputeShader(const uint32_t* words, size_t word_count);
 
+// The fragment shader of a translated guest pixel shader with each color written to a target (outputs at locations 0 to
+// 3) held between the bounds the system constants have for it (edram_rt_clamp: low color, low alpha, high color, high
+// alpha, which the translator only uses without host render targets), as a fixed-point target does before it blends
+// (D-next-28). Returns an empty vector for a module this cannot patch, or that writes no color.
+std::vector<uint32_t> ClampColorOutputs(const uint32_t* words, size_t word_count);
+
 // D146: the 32-bit words of the uniform block whose variable is named `variable` that the module loads (OpLoad of a
 // 32-bit scalar or vector through access chains with constant indices) and that lie whole within one of
 // `byte_ranges` ([first, end) byte offsets in the block): their dword indices, sorted, each once. Empty if there are

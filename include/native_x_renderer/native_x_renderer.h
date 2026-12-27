@@ -339,6 +339,8 @@ bool SmokeReady();
 bool DepthOfFieldReady();
 // The same for the bloom (native_x_renderer_bloom, D-next-26).
 bool BloomReady();
+// The same for the highlights (native_x_renderer_highlights, D-next-28).
+bool HighlightsReady();
 
 // The frames a second the game wants to keep (its limit, the display's rate; 0: none told). While the graphics card
 // cannot, the ray tracing sends fewer rays (native_x_renderer_lighter_rays, D-next-27). Any thread, at any time.

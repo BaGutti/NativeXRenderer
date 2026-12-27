@@ -53,6 +53,9 @@ that line.
   with discs as a lens makes (D-next-24).
 - `bloom` (0, the game's own, by default) and `SpreadBloom`: part of the game's bloom spread farther and smoother, as
   through a lens (D-next-26).
+- `highlights` (off by default): the main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter
+  than white keeps its shape and its color, brought back below white at the view's end (D-next-28). Not with an
+  upscaling mode yet.
 - `lighter_rays` (on by default) and `SetTargetFrameRate`: the ray tracing sends fewer rays while the graphics card
   cannot keep the game's frame rate; the bounced light and the shadows cost less for the same image (D-next-27).
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn

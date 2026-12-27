@@ -7677,3 +7677,32 @@ frames between 114 and 165, the graphics card at 6 to 6.8 ms in the slow ones.
   slowest 600 frames 82 and 140; Everpop Awards 164.4 and 165.0, 82 and 136.
 
 **Limits:** in a venue near the limit throughout, the fewer rays are what is mostly seen.
+
+## D-next-28 — The light above white: the main 3D view in floats (2026-12-27)
+
+**Symptom:** GH: Warriors of Rock draws its scene in `k_8_8_8_8`. Its shaders write more than white (stage lamps 2 to 8
+times, a lit drum riser 1.1 to 1.5), its beams and flares add up on top, and the target cuts it all: lamps of every
+color are the same white, a flare is a flat patch.
+
+**Decision:** `native_x_renderer_highlights` (0, the game's own, by default; 1 as measured, up to 2).
+- `RenderTargets::Kind::kExtended`: the scene's color surface in RGBA16F from the frame's start to the view's end. At
+  that point a pass writes it into the usual RGBA8 target, which the game's screen effects, the highway and the HUD then
+  use as before. Its copies in the middle of the view are in floats too (the second frame of a view over two restores
+  the scene from one, D159).
+- Up to 0.85 (at 1) nothing changes. From there to 3 the range is bent into what is left below white, half by the
+  brightest channel, which keeps the color, and half by each channel, which goes towards white as a camera does.
+  Dithered.
+- A fixed-point target holds a color between 0 and 1 *before* it blends, a float one does not: an alpha above 1 would
+  subtract what is behind. `spirv::ClampColorOutputs` holds what the translated pixel shaders write between the bounds
+  in `edram_rt_clamp`, a system constant the translator has for its other path: 0 to 16 for the color in this target,
+  0 to 1 for its alpha, and for the color too when it is a factor of the blend (`1 - color`, `scene * color`). Other
+  targets get no bounds. The shaders are only patched when the setting is on at startup.
+
+**Results** (1920x1080, RX 9070 XT, Las Vegas, all the effects on):
+- The same instant with and without, side by side: 1 to 3.5 % of the picture changes by more than 12 of 255; the floor's
+  lamps get their magenta back, the beams' sources a shape. Dark shots stay as they were.
+- 5.56 and 5.82 ms of graphics card a frame in a still shot. In play it held 165 FPS.
+- 493 patched shaders, all valid for `spirv-val`.
+
+**Limits:** white itself comes out a little below (0.93). Not with the reduced targets of an upscaling mode. HDR output
+is another matter: this stays within the 8 bits the game's screen effects work in.

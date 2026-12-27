@@ -31,6 +31,7 @@
 #include "overlay.h"
 #include "queries.h"
 #include "bloom.h"
+#include "highlights.h"
 #include "dof.h"
 #include "dust.h"
 #include "ray_tracing.h"
@@ -62,6 +63,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -129,6 +131,12 @@ Dust g_dust;               // D-next-22
 Smoke g_smoke;             // D-next-23
 DepthOfField g_dof;        // D-next-24
 Bloom g_bloom;             // D-next-26
+Highlights g_highlights;   // D-next-28
+// D-next-28: the frame draws the scene's color surface (its EDRAM base known from the frames before) in floats, up to
+// the view's end, where it is brought into the usual target.
+bool g_extended = false;
+bool g_extended_ended = false;
+std::optional<uint32_t> g_extended_base;
 ResolvedTexture* g_last_resolved = nullptr;  // what the last resolve wrote, in this frame
 // The finished scene's copy (the upscale point's), the depth and the camera of its view, until it is blurred.
 struct FinishedScene {
@@ -489,7 +497,7 @@ class PassTimer {
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
     kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
-    kReflectionsFilter, kDust, kSmoke, kDepthOfField, kBloom
+    kReflectionsFilter, kDust, kSmoke, kDepthOfField, kBloom, kHighlights
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -539,7 +547,7 @@ class PassTimer {
                                          "ray tracing structures", "ray tracing debug view", "reflections",
                                          "ray tracing seen places", "ray traced shadows", "bounced light",
                                          "reflections' materials", "reflections' filter", "dust", "smoke",
-                                         "depth of field", "bloom"};
+                                         "depth of field", "bloom", "highlights"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -961,9 +969,15 @@ HostTarget* TargetFor(const GuestSurface& surface, Binding binding = Binding::kU
   }
   // D175: below the game's resolution, every surface not of the output size at least at its guest size.
   bool native = (g_unscaled_fractions && fraction) || (g_below_guest && surface && !output_size && !shadow);
+  // D-next-28: before the view's end; what is drawn over it, the highway and the HUD, goes in the game's 8 bits.
+  const bool extended = g_extended && !g_extended_ended && output_size && !surface.depth && !surface.msaa() &&
+                        surface.edram_base() == *g_extended_base;
   using Kind = RenderTargets::Kind;
-  HostTarget* target = g_targets.Get(
-      surface, reduced ? Kind::kReduced : native ? Kind::kNative : shadow ? Kind::kShadow : Kind::kRender);
+  HostTarget* target = g_targets.Get(surface, reduced    ? Kind::kReduced
+                                              : native   ? Kind::kNative
+                                              : shadow   ? Kind::kShadow
+                                              : extended ? Kind::kExtended
+                                                         : Kind::kRender);
   auto same = [&](const auto& used) { return used.second == target; };
   if (reduced && target && std::none_of(g_reduced_used.begin(), g_reduced_used.end(), same)) {
     g_reduced_used.emplace_back(surface, target);
@@ -976,6 +990,8 @@ template <typename Op>
 void Record(Op&& op) {
   g_device->queue().Push(std::forward<Op>(op));
 }
+
+HostTarget* EndExtended(const GuestSurface& surface);
 
 // The reduced targets of the view that ended, at the render scale for what follows (D49): the color DLSS
 // upscaled (`upscaled`) is there already; the others are scaled, color filtered and depth nearest.
@@ -1038,6 +1054,11 @@ void ResetFrameView() {
   if (!paused) g_auto_upscaled_last_frame = g_auto_view_done;
   g_auto_reduced = g_reduced && (paused ? g_paused_reduced : g_auto_view_done);
   g_view_ended = false;
+  // D-next-28: the second frame of a view over two goes on in the target of the first.
+  if (!paused) {
+    g_extended = g_highlights.active() && GetSettings().highlights.Get() > 0.0 && !g_reduced && g_extended_base;
+  }
+  g_extended_ended = false;
   g_auto_view_done = false;
   g_scene_antialiased = false;
   g_scene_aa_before_upscale = false;
@@ -1443,6 +1464,7 @@ void ExecuteDraw(const Command& c) {
       targets[0]->guest_height == g_profile->output_height) {
     g_scene_color = targets[0];
     g_scene_color_surface = Tiled(c.surfaces[0]);
+    if (!g_extended_base && !g_scene_color_surface.msaa()) g_extended_base = g_scene_color_surface.edram_base();
     if (targets[4]) {
       g_scene_depth = targets[4];
       g_scene_depth_surface = Tiled(c.surfaces[4]);
@@ -1689,6 +1711,7 @@ void ExecuteResolve(const Command& c) {
     g_auto_reduced = false;
     antialiased_before = std::exchange(g_scene_aa_before_upscale, false);
   }
+  if (upscale_copy) EndExtended(surface);  // a frame without a view (D-next-28)
   HostTarget* source = TargetFor(surface);
   if (g_passes.enabled()) {
     g_passes.Mark(g_device->context(), source ? g_passes.Key(PassTimer::kResolve, source->width, source->height)
@@ -1768,7 +1791,8 @@ void ExecuteResolve(const Command& c) {
                                height == g_profile->output_height;
   // A volume at scale 1 (a light volume's few texels, sampled by position, not by the screen's pixels).
   ResolvedTexture* target = g_resolved.GetOrCreate(address, format, width, height, slices, cube, source->shadow,
-                                                   source->native || volume, reduced_variant && !volume, volume);
+                                                   source->native || volume, reduced_variant && !volume, volume,
+                                                   source->extended && !cube && !volume);
   ITextureView* target_view = target ? target->SliceView(slice) : nullptr;
   if (!target_view) {
     ++g_stats.skipped_resolves;
@@ -2313,6 +2337,25 @@ void ApplyRayTracing() {
   g_draw->TargetsChanged();
 }
 
+// D-next-28: the scene in floats brought below white, into the surface's usual target, which it returns (nullptr: it
+// was not in floats); what follows in the frame uses that one.
+HostTarget* EndExtended(const GuestSurface& surface) {
+  if (!g_extended || g_extended_ended) return nullptr;
+  HostTarget* from = TargetFor(surface);
+  if (!from || !from->extended) return nullptr;
+  g_extended_ended = true;
+  HostTarget* to = TargetFor(surface);
+  if (!to || !to->view) return nullptr;
+  PassScope pass(PassTimer::kHighlights);
+  Record([srv = from->srv, view = to->view,
+          strength = float(std::clamp(GetSettings().highlights.Get(), 0.0, 2.0))](IDeviceContext* context) {
+    g_highlights.Draw(context, srv, view, strength);
+  });
+  to->written = ++g_target_writes;
+  if (g_draw) g_draw->TargetsChanged();
+  return to;
+}
+
 // The main 3D view's end: DLSS or FSR 3.1 on its color and depth, before the game's post-processing reads them.
 void UpscaleScene() {
   if (!g_scene_view) return;
@@ -2339,6 +2382,7 @@ void UpscaleScene() {
     ChooseRays();
   }
   if (g_dust.active()) ApplyDust();
+  if (HostTarget* ended = g_scene_color ? EndExtended(g_scene_color_surface) : nullptr) g_scene_color = ended;
   g_air_world.Clear();
   g_ray_scene_whole = g_ray_scene_built = false;
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
@@ -3559,6 +3603,18 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       }
     }
     if (GetSettings().bloom.Get() > 0.0) g_bloom.Initialize(device->device());
+    if (GetSettings().highlights.Get() > 0.0) {
+      const std::string views = GetSettings().views.Get();
+      if (views == "hooks" || (views != "auto" && profile.view_hooks) || !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] highlights: the view's end is known only with the views found from the draws "
+                    "and an upscale point in the profile (D119): off");
+      } else if (g_reduced) {
+        REXLOG_WARN("[native_x_renderer] highlights: not with an upscaling mode: off");
+      } else if (g_highlights.Initialize(device->device()) && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
+      }
+    }
     if (GetSettings().depth_of_field.Get() > 0.0) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
@@ -3878,6 +3934,8 @@ void SetTargetFrameRate(double frames_per_second) {
 }
 
 bool BloomReady() { return g_bloom.active(); }
+
+bool HighlightsReady() { return g_highlights.active(); }
 
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 

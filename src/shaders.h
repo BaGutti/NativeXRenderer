@@ -160,6 +160,7 @@ class ShaderCache {
   std::unordered_map<const rex::gpu::Shader::Translation*,
                      std::unordered_map<uint64_t, std::unique_ptr<HostShader>>>
       specialized_shaders_;
+  bool clamp_colors_ = false;  // D-next-28, read at Initialize
   bool specialize_ = false;
   size_t specialized_count_ = 0;
 

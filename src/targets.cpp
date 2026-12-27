@@ -210,6 +210,8 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
   target.last_used = frame_;
 
   TEXTURE_FORMAT format = s.depth ? HostDepthFormat(guest_format, depth_unorm24_) : HostColorFormat(guest_format);
+  const bool extended = kind == Kind::kExtended && format == TEX_FORMAT_RGBA8_UNORM;
+  if (extended) format = TEX_FORMAT_RGBA16_FLOAT;
   if (format == TEX_FORMAT_UNKNOWN) {
     REXLOG_WARN("[native_x_renderer] render target format {} not supported", guest_format);
     return nullptr;
@@ -217,7 +219,7 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
   TextureDesc desc;
   std::string name = std::string(s.depth ? "NativeXRenderer depth " : "NativeXRenderer color ") + std::to_string(s.width) +
                      "x" + std::to_string(s.height) + " base " + std::to_string(s.edram_base()) +
-                     (reduced ? " reduced" : shadow ? " shadow" : native ? " native" : "");
+                     (reduced ? " reduced" : shadow ? " shadow" : native ? " native" : extended ? " extended" : "");
   static const RenderScale kNativeScale;
   const RenderScale& scale = reduced ? reduced_scale_ : shadow ? shadow_scale_ : native ? kNativeScale : scale_;
   desc.Name = name.c_str();
@@ -255,6 +257,7 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
   target.reduced = reduced;
   target.shadow = shadow;
   target.native = native;
+  target.extended = extended;
   target.scale = scale;
   REXLOG_INFO("[native_x_renderer] new render target: {} (pitch {}, {}x MSAA in the guest, guest format {}; {}x{} on the "
               "host)",
@@ -458,16 +461,17 @@ bool ResolvableFormat(uint32_t texture_format) {
 
 ResolvedTexture* ResolvedTextures::GetOrCreate(uint32_t address, uint32_t guest_format, uint32_t width,
                                                uint32_t height, uint32_t slices, bool cube, bool shadow, bool native,
-                                               bool reduced, bool volume) {
+                                               bool reduced, bool volume, bool extended) {
   ApplyInvalidations();
   if (cube) slices = 6;
-  Key key{address, guest_format, width, height, slices, cube, shadow, native, reduced, volume};
+  Key key{address, guest_format, width, height, slices, cube, shadow, native, reduced, volume, extended};
   auto it = textures_.find(key);
   if (it != textures_.end()) return it->second.texture ? &it->second : nullptr;
   ResolvedTexture& texture = textures_[key];
   ++generation_;
   texture.last_used = frame_;
   TEXTURE_FORMAT format = HostTextureFormat(guest_format);
+  if (extended && format == TEX_FORMAT_RGBA8_UNORM) format = TEX_FORMAT_RGBA16_FLOAT;
   if (format == TEX_FORMAT_UNKNOWN) {
     REXLOG_WARN("[native_x_renderer] resolve to texture format {} not supported", guest_format);
     return nullptr;
@@ -524,24 +528,25 @@ ResolvedTexture* ResolvedTextures::GetOrCreate(uint32_t address, uint32_t guest_
               shadow    ? " (shadow map)"
               : native  ? " (native: a reduced copy of the screen, D127)"
               : reduced ? " (reduced: from the reduced targets of a view over two frames, D159)"
-                        : "",
+              : extended ? " (in floats, D-next-28)"
+                         : "",
               guest_format, desc.Width, desc.Height);
   return &texture;
 }
 
 ResolvedTexture* ResolvedTextures::Find(uint32_t address, uint32_t guest_format, uint32_t width, uint32_t height,
                                         uint32_t slices, bool cube, bool shadow, bool native, bool reduced,
-                                        bool volume) {
+                                        bool volume, bool extended) {
   ApplyInvalidations();
   auto it = textures_.find(
-      Key{address, guest_format, width, height, cube ? 6 : slices, cube, shadow, native, reduced, volume});
+      Key{address, guest_format, width, height, cube ? 6 : slices, cube, shadow, native, reduced, volume, extended});
   return it != textures_.end() && it->second.texture ? &it->second : nullptr;
 }
 
 ResolvedTexture* ResolvedTextures::FindNewest(uint32_t address) {
   ApplyInvalidations();
   ResolvedTexture* newest = nullptr;
-  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false});
+  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false, false});
        it != textures_.end() && std::get<0>(it->first) == address; ++it) {
     if (it->second.texture && (!newest || it->second.last_resolve > newest->last_resolve)) newest = &it->second;
   }
@@ -551,7 +556,7 @@ ResolvedTexture* ResolvedTextures::FindNewest(uint32_t address) {
 ResolvedTexture* ResolvedTextures::FindNewest(uint32_t address, bool cube) {
   ApplyInvalidations();
   ResolvedTexture* newest = nullptr;
-  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false});
+  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false, false});
        it != textures_.end() && std::get<0>(it->first) == address; ++it) {
     if (it->second.texture && it->second.cube == cube && !it->second.volume &&
         (!newest || it->second.last_resolve > newest->last_resolve)) {
@@ -564,7 +569,7 @@ ResolvedTexture* ResolvedTextures::FindNewest(uint32_t address, bool cube) {
 ResolvedTexture* ResolvedTextures::FindNewestVolume(uint32_t address) {
   ApplyInvalidations();
   ResolvedTexture* newest = nullptr;
-  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false});
+  for (auto it = textures_.lower_bound(Key{address, 0, 0, 0, 0, false, false, false, false, false, false});
        it != textures_.end() && std::get<0>(it->first) == address; ++it) {
     if (it->second.texture && it->second.volume && (!newest || it->second.last_resolve > newest->last_resolve)) {
       newest = &it->second;

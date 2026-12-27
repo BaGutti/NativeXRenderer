@@ -900,4 +900,107 @@ std::vector<uint32_t> SpecializeUniformWords(const uint32_t* words, size_t word_
   return module;
 }
 
+namespace {
+
+// More of the specification, for the clamped colors (D-next-28).
+constexpr uint32_t kOpExtInst = 12, kOpVectorShuffle = 79;
+constexpr uint32_t kGlslNClamp = 81;
+
+}  // namespace
+
+std::vector<uint32_t> ClampColorOutputs(const uint32_t* words, size_t word_count) {
+  if (word_count < kHeaderWords) return {};
+  uint32_t bound = words[3];
+  uint32_t glsl = 0, constants = 0, clamp_struct = 0, clamp_member = 0;
+  uint32_t type_float = 0, type_vec4 = 0, type_int = 0, pointer_vec4 = 0;
+  size_t functions = 0;  // where the first one starts: after every type, constant and variable
+  std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> pointers;  // pointer type -> storage class, pointee
+  std::unordered_map<uint32_t, uint32_t> outputs, locations;             // variable -> pointer type, location
+  for (size_t i = kHeaderWords; i < word_count;) {
+    const uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    if (!count || i + count > word_count) return {};
+    const uint32_t* op = words + i + 1;
+    switch (opcode) {
+      case kOpExtInstImport:
+        if (ReadString(op + 1, count - 2) == "GLSL.std.450") glsl = op[0];
+        break;
+      case kOpName:
+        if (count >= 3 && ReadString(op + 1, count - 2) == "xe_uniform_system_constants") constants = op[0];
+        break;
+      case kOpMemberName:
+        if (count >= 4 && ReadString(op + 2, count - 3) == "edram_rt_clamp") {
+          clamp_struct = op[0];
+          clamp_member = op[1];
+        }
+        break;
+      case kOpTypeFloat:
+        if (op[1] == 32) type_float = op[0];
+        break;
+      case kOpTypeInt:
+        if (op[1] == 32 && !type_int) type_int = op[0];
+        break;
+      case kOpTypeVector:
+        if (type_float && op[1] == type_float && op[2] == 4) type_vec4 = op[0];
+        break;
+      case kOpTypePointer:
+        pointers[op[0]] = {op[1], op[2]};
+        if (op[1] == kStorageClassUniform && type_vec4 && op[2] == type_vec4) pointer_vec4 = op[0];
+        break;
+      case kOpVariable:
+        if (op[2] == kStorageClassOutput) outputs[op[1]] = op[0];
+        break;
+      case kOpDecorate:
+        if (count >= 4 && op[1] == kDecorationLocation) locations[op[0]] = op[2];
+        break;
+      case kOpFunction:
+        if (!functions) functions = i;
+        break;
+      default: break;
+    }
+    i += count;
+  }
+  if (!glsl || !constants || !clamp_struct || !type_vec4 || !type_int || !functions) return {};
+  auto target_of = [&](uint32_t variable) -> int {
+    auto output = outputs.find(variable);
+    auto location = locations.find(variable);
+    if (output == outputs.end() || location == locations.end() || location->second > 3) return -1;
+    return pointers[output->second].second == type_vec4 ? int(location->second) : -1;
+  };
+
+  std::vector<uint32_t> out(words, words + functions);
+  if (!pointer_vec4) {
+    pointer_vec4 = bound++;
+    Append(out, kOpTypePointer, {pointer_vec4, kStorageClassUniform, type_vec4});
+  }
+  const uint32_t member = bound++;
+  Append(out, kOpConstant, {type_int, member, clamp_member});
+  uint32_t targets[4];
+  for (uint32_t i = 0; i < 4; ++i) {
+    targets[i] = bound++;
+    Append(out, kOpConstant, {type_int, targets[i], i});
+  }
+  bool patched = false;
+  for (size_t i = functions; i < word_count;) {
+    const uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    const uint32_t* op = words + i + 1;
+    const int target = opcode == kOpStore ? target_of(op[0]) : -1;
+    if (target < 0) {
+      out.insert(out.end(), words + i, words + i + count);
+    } else {
+      const uint32_t chain = bound++, bounds = bound++, low = bound++, high = bound++, color = bound++;
+      Append(out, kOpAccessChain, {pointer_vec4, chain, constants, member, targets[target]});
+      Append(out, kOpLoad, {type_vec4, bounds, chain});
+      Append(out, kOpVectorShuffle, {type_vec4, low, bounds, bounds, 0, 0, 0, 1});
+      Append(out, kOpVectorShuffle, {type_vec4, high, bounds, bounds, 2, 2, 2, 3});
+      Append(out, kOpExtInst, {type_vec4, color, glsl, kGlslNClamp, op[1], low, high});
+      Append(out, kOpStore, {op[0], color});
+      patched = true;
+    }
+    i += count;
+  }
+  if (!patched) return {};
+  out[3] = bound;
+  return out;
+}
+
 }  // namespace native_x_renderer::spirv

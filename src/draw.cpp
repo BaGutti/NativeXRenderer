@@ -31,6 +31,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -47,6 +48,9 @@ namespace draw_util = rg::draw_util;
 using Translator = rg::SPIRVShaderTranslator;
 
 // What one draw computed, for the system constants.
+// The most a draw writes into the scene in floats (D-next-28): bright, with room for many to add up.
+constexpr float kExtendedLimit = 16.0f;
+
 struct DrawContext {
   const rg::RegisterFile* regs;
   const rg::PrimitiveProcessor::ProcessingResult* primitives;
@@ -57,6 +61,7 @@ struct DrawContext {
   bool depth_write;
   RenderScale target_scale;  // the scale of the draw's own target: its pixel position reverts it (D128)
   bool textures_kept;        // the last draw's texture look-ups hold (D139): its swizzles, signs and scales too
+  float color_limits[4];     // the most a color can be in each target; 0: as the target holds it (D-next-28)
 };
 
 bool DrawBlendsRt0(const rg::RegisterFile& regs) {
@@ -1055,7 +1060,18 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
                    alpha_to_coverage_blended,
                    state.depth_enable && state.depth_write,
                    sized->scale,
-                   textures_kept};
+                   textures_kept,
+                   {}};
+  for (uint32_t i = 0; i < render_target_count; ++i) {
+    if (!render_target_views[i] || !targets[i]->extended) continue;
+    // White at most where the color is a factor of the blend: 1 minus it, or the scene times it, is meant to go from
+    // 0 to 1.
+    const PipelineState::Target& target = state.targets[i];
+    const bool factor = target.blend_enable &&
+                        (target.dst == BLEND_FACTOR_SRC_COLOR || target.dst == BLEND_FACTOR_INV_SRC_COLOR ||
+                         target.src == BLEND_FACTOR_DEST_COLOR);
+    draw.color_limits[i] = factor ? 1.0f : kExtendedLimit;
+  }
   FillSystemConstants(draw);
   // D146: the pipeline with the pixel shader specialized to those constants, once compiled.
   IPipelineState* pso = pipeline->pso;
@@ -2000,6 +2016,14 @@ void DrawPath::FillSystemConstants(const DrawContext& draw) {
     int32_t bias = color_infos[i].color_exp_bias;
     uint32_t bits = 0x3F800000u + (uint32_t(bias) << 23);
     std::memcpy(&c.color_exp_bias[i], &bits, sizeof(bits));
+  }
+  // D-next-28: the bounds of what the shader writes (spirv::ClampColorOutputs, with native_x_renderer_highlights).
+  constexpr float kAny = std::numeric_limits<float>::max();
+  for (uint32_t i = 0; i < 4; ++i) {
+    const float limit = draw.color_limits[i];
+    const float bounds[4] = {limit > 0.0f ? 0.0f : -kAny, limit > 0.0f ? 0.0f : -kAny, limit > 0.0f ? limit : kAny,
+                             limit > 0.0f ? 1.0f : kAny};
+    std::memcpy(c.edram_rt_clamp[i], bounds, sizeof(bounds));
   }
 }
 

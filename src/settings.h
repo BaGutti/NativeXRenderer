@@ -336,6 +336,12 @@ class Settings final : public rex::SettingOwner {
                     "says when it is ready. The far glow's strength, 1 as measured, 2 at most. 0: the game's own; if it "
                     "is above 0 at startup it can be turned off and on while the game runs");
   // renderer.cpp
+  REX_SETTING(f64, highlights, 0.0,
+              "The main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter than white "
+                    "keeps its shape and its color, brought back below white at the view's end (D-next-28), for a game "
+                    "whose profile gives the view's end. How much, 1 as measured, 2 at most. 0: the game's own; if it "
+                    "is above 0 at startup it can be turned off and on while the game runs. Not with an upscaling mode");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
@@ -589,6 +595,7 @@ inline constexpr struct {
     {"native_x_renderer_hd_textures_folder", "native_x_renderer.hd_textures_folder"},
     {"native_x_renderer_hd_textures_memory", "native_x_renderer.hd_textures_memory"},
     {"native_x_renderer_bloom", "native_x_renderer.bloom"},
+    {"native_x_renderer_highlights", "native_x_renderer.highlights"},
     {"native_x_renderer_texture_log", "native_x_renderer.texture_log"},
     {"native_x_renderer_texture_dump", "native_x_renderer.texture_dump"},
     {"native_x_renderer_prepare_pipelines", "native_x_renderer.prepare_pipelines"},

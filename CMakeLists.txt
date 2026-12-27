@@ -166,6 +166,7 @@ add_library(native_x_renderer STATIC
     src/texture_replacements.cpp
     src/hd_textures.cpp
     src/bloom.cpp
+    src/highlights.cpp
     src/queries.cpp
     src/storage.cpp
     src/pipeline_list.cpp

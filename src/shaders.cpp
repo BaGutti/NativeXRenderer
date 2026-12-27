@@ -85,6 +85,7 @@ bool ShaderCache::Initialize(IRenderDevice* device, const RenderScale& scale, bo
   ConfigureScale(*translator_);
   // D146: needs the textures named by their place, so that a specialized pipeline shares its generic one's resource
   // signature and binding sets.
+  clamp_colors_ = GetSettings().highlights.Get() > 0.0;
   specialize_ = GetSettings().specialize.Get() && ResourceSignatureOn();
   REXLOG_INFO("[native_x_renderer] pixel shaders specialized to each draw's texture signs, swizzles and flags (D146): {}",
               specialize_ ? "on" : "off");
@@ -335,6 +336,11 @@ std::vector<uint32_t> ShaderCache::HostModule(const rg::Shader::Translation& tra
     const uint32_t stage = translation.GetShader().GetType() == rg::xenos::ShaderType::kVertex ? 0 : 1;
     spirv::NamePositionally(spirv, kTexturesSet[stage], kSignaturePrefix[stage], kSignatureTextures[stage],
                             kSignatureSamplers[stage]);
+  }
+  // D-next-28: a target in floats holds what a fixed-point one would not.
+  if (clamp_colors_ && translation.GetShader().GetType() == rg::xenos::ShaderType::kPixel) {
+    std::vector<uint32_t> clamped = spirv::ClampColorOutputs(spirv.data(), spirv.size());
+    if (!clamped.empty()) spirv = std::move(clamped);
   }
   return spirv;
 }
