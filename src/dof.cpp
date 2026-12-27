@@ -23,7 +23,7 @@ namespace {
 struct Constants {
   float depth_unpack[4];  // as the ambient occlusion's
   float focus[4];         // near end, 1 / near range, far begin, 1 / far range
-  float size[2], radius, unused;  // the color's size, the largest disc's radius in its pixels
+  float size[2], radius, mixed;  // the color's size, the largest disc's radius in its pixels, the blur's share
 };
 
 // The share of the picture's height the largest disc's radius is: as wide as the game's own blur (7 taps on a copy
@@ -34,7 +34,7 @@ constexpr char kCommon[] = R"(#version 450
 layout(std140, binding = 0) uniform DofConstants {
   vec4 depth_unpack, focus;
   vec2 size;
-  float radius, unused;
+  float radius, mixed;
 };
 // The disc's radius in the picture's pixels: below 0 before the focus, above it behind.
 float Disc(float raw) {
@@ -138,9 +138,9 @@ vec4 Smooth(sampler2D blurred) {
 }
 void main() {
   float disc = Disc(textureLod(scene_depth, uv, 0.0).x);
-  float behind = smoothstep(0.5, 2.5, disc);
+  float behind = smoothstep(0.5, 2.5, disc) * mixed;
   vec4 near = Smooth(near_color);
-  float before = max(near.a, smoothstep(0.5, 2.5, -disc));
+  float before = max(near.a, smoothstep(0.5, 2.5, -disc)) * mixed;
   vec3 blurred = Smooth(far_color).rgb * behind * (1.0 - before) + near.rgb * before;
   float kept = (1.0 - behind) * (1.0 - before);
   // About a third of a step of the picture's 8 bits, against bands in the smooth blur.
@@ -309,7 +309,8 @@ bool DepthOfField::Draw(IDeviceContext* context, ITextureView* color, ITextureVi
   constants.focus[3] = 1.0f / std::max(focus.far_end - focus.far_begin, 1e-4f);
   constants.size[0] = float(target.Width);
   constants.size[1] = float(target.Height);
-  constants.radius = kRadius * float(target.Height) * focus.strength;
+  constants.radius = kRadius * float(target.Height) * focus.size * focus.strength * focus.strength * focus.strength;
+  constants.mixed = focus.strength;
   void* mapped = nullptr;
   context->MapBuffer(constants_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
   if (!mapped) return false;

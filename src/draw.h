@@ -155,9 +155,9 @@ class DrawPath {
   // The camera's reprojection by a vote of the same draws (D118, camera_vote.h): each offers the matrix its
   // world-view-projection gives from this frame's clip space to the last frame's.
   void SetCameraVote(bool on) { camera_vote_on_ = on; }
-  // D178: the ambient occlusion's camera, from the view's start on: the first draw of the output's size that tests or
-  // writes depth with a perspective matrix that is a camera a game draws with (AmbientOcclusion::CameraFromMatrix; the
-  // view's first draw may be a backdrop's or a quad's). False until one is found in the view.
+  // D178: the ambient occlusion's camera, from the view's start on: of the draws of the output's size that test or
+  // write depth with a perspective matrix that is a camera a game draws with (AmbientOcclusion::CameraFromMatrix), the
+  // one most of them have (D-next-24). False until one is found in the view.
   void SetViewCameraWanted(bool on) { view_camera_wanted_ = on; }
   // Guest memory's mirror ready to be read outside a draw.
   void PrepareMemoryForRead();
@@ -166,10 +166,14 @@ class DrawPath {
   // D-next-22: the main view's draws that write depth vote for the world's camera here (null: none).
   void SetWorldVote(WorldVote* vote) { world_vote_ = vote; }
   bool view_camera(AmbientOcclusion::Camera& camera, float& z_min, float& z_max) const {
-    if (!view_camera_found_) return false;
-    camera = view_camera_;
-    z_min = view_camera_z_[0];
-    z_max = view_camera_z_[1];
+    const ViewCamera* most = nullptr;
+    for (const ViewCamera& candidate : view_cameras_) {
+      if (!most || candidate.votes > most->votes) most = &candidate;
+    }
+    if (!most) return false;
+    camera = most->camera;
+    z_min = most->z[0];
+    z_max = most->z[1];
     return true;
   }
   // D178: a mip level bias added to the samplers of a draw into a target of the output's size (the main 3D view's,
@@ -390,9 +394,14 @@ class DrawPath {
   Mat4d scene_start_matrix_{};
   float scene_start_z_[2] = {0.0f, 1.0f};
   float view_lod_bias_ = 0.0f;  // D178
-  bool view_camera_wanted_ = false, view_camera_found_ = false;  // D178
-  AmbientOcclusion::Camera view_camera_{};
-  float view_camera_z_[2] = {0.0f, 1.0f};
+  // D178: the view's cameras by their planes, each its first draw's, with the draws that have them (D-next-24).
+  struct ViewCamera {
+    AmbientOcclusion::Camera camera{};
+    float z[2] = {0.0f, 1.0f};
+    uint32_t votes = 0;
+  };
+  bool view_camera_wanted_ = false;
+  std::vector<ViewCamera> view_cameras_;
   // The last vote's winner, the camera's reprojection (D120).
   bool camera_winner_valid_ = false;
   Mat4d camera_winner_{};

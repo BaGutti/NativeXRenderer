@@ -7600,6 +7600,8 @@ leaves its own blur out of its composite while the call returns true.
   is before it apart, so that a sharp character does not bleed into the background. Bright lights weigh more: discs.
 - The disc grows with the cube of the game's share: in many shots the subject itself is up to 0.4 out of focus, and
   keeps its detail under the game's mix. A disc in proportion lost it.
+- The game's strength, 0.5 to 0.8 in its wide shots, is the blur's share over the sharp picture: kept as such, with
+  smaller discs too, as those shots' subject is beyond the focus.
 - The copy, not the scene's target: the composite and its motion blur read it. The game's passes still run, as its bloom
   reads their copies. A copy already blurred is left alone. When a frame has no view, camera or copy, the call returns
   false from the next frame on and the game blurs as before.
@@ -7608,3 +7610,7 @@ leaves its own blur out of its composite while the call returns true.
 **Results** (RX 9070 XT, RADV, 1920x1080, Metallica's Forum): 0.18-0.20 ms; 165 FPS (V-Sync) with it.
 
 **Limits:** light beams and haze have the depth of what is behind them, as in the game's.
+
+**The view's camera (D178) is now the one most of its draws have,** not its first draw's. GH Warriors of Rock draws a
+few objects (5 of some 400 draws) with a projection of their own, planes at 0.3 and 30 for 0.1 and 500, and in some frames
+one of them comes first: everything was then read as far and the whole picture blurred for that frame.

@@ -130,6 +130,7 @@ DepthOfField g_dof;        // D-next-24
 // The finished scene's copy (the upscale point's), the depth and the camera of its view, until it is blurred.
 struct FinishedScene {
   ResolvedTexture* copy = nullptr;
+  uint64_t resolve = 0;  // the copy's: another one since (the next frame's stage, D159) is not this scene
   bool view = false, blurred = false;
   GuestSurface depth;
   AmbientOcclusion::Camera camera;
@@ -1904,9 +1905,12 @@ void ExecuteResolve(const Command& c) {
       g_scene_antialiased = true;
     }
   }
-  if (upscale_copy) g_finished.copy = target;  // D-next-24
   if (g_draw) g_draw->TargetsChanged();
   g_resolved.Touch(target, ResolveGuestBytes(c.fetch[0], c.fetch[5], format, width, height, slices, cube, volume));
+  if (upscale_copy) {  // D-next-24
+    g_finished.copy = target;
+    g_finished.resolve = target->last_resolve;
+  }
   ++g_stats.resolves;
 }
 
@@ -2394,7 +2398,7 @@ void UpscaleScene() {
 // D-next-24: the finished scene's copy blurred by the shot's focus. A copy blurred already (a frame that shows the last
 // one's scene again) stays as it is.
 void ExecuteBlurBackground(const Command& c) {
-  if (g_finished.blurred) return;
+  if (g_finished.blurred || (g_finished.copy && g_finished.copy->last_resolve != g_finished.resolve)) return;
   const float size = float(std::clamp(GetSettings().depth_of_field.Get(), 0.0, 2.0));
   HostTarget* depth = g_finished.copy && g_finished.view ? TargetFor(g_finished.depth) : nullptr;
   ITextureView* view = depth && depth->srv && depth->samples == 1 ? g_finished.copy->SliceView(0) : nullptr;
@@ -2402,7 +2406,7 @@ void ExecuteBlurBackground(const Command& c) {
   g_dof_works.store(works, std::memory_order_relaxed);
   if (!works) return;
   g_finished.blurred = true;
-  const DepthOfField::Focus focus{c.matrix[0], c.matrix[1], c.matrix[2], c.matrix[3], c.matrix[4] * size};
+  const DepthOfField::Focus focus{c.matrix[0], c.matrix[1], c.matrix[2], c.matrix[3], c.matrix[4], size};
   if (focus.strength <= 0.0f) return;
   PassScope pass(PassTimer::kDepthOfField);
   Record([view, srv = g_finished.copy->srv, depth_srv = depth->srv, finished = g_finished,

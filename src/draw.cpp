@@ -1424,23 +1424,32 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       scene_start_matrix_ = CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed);
       scene_start_z_[0] = viewport_info.z_min;
       scene_start_z_[1] = viewport_info.z_max;
-      view_camera_found_ = false;
+      view_cameras_.clear();
       if (ray_tracing_ && !scene_testing_depth_) ray_tracing_->Clear();
       if (world_vote_ && !scene_testing_depth_) world_vote_->Clear();
     }
   }
-  // D178: the ambient occlusion's camera, from the first draw of the view that has one.
-  if (view_camera_wanted_ && !view_camera_found_ && !waiting_for_scene_ && output_sized &&
+  // D178: the ambient occlusion's camera, from the view's draws: the one most of them have (D-next-24), as the first
+  // can have another projection of its own.
+  if (view_camera_wanted_ && !waiting_for_scene_ && output_sized &&
       (state.depth_write || state.depth_enable) && !vertex_registers_.empty()) {
     uint32_t matrix = 0;
     bool transposed = false;
+    AmbientOcclusion::Camera camera;
     if (CameraVote::FindMatrix(vertex_constants_.data(), vertex_registers_.data(), uint32_t(vertex_registers_.size()),
                                matrix, transposed) &&
         AmbientOcclusion::CameraFromMatrix(CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed),
-                                           view_camera_)) {
-      view_camera_found_ = true;
-      view_camera_z_[0] = viewport_info.z_min;
-      view_camera_z_[1] = viewport_info.z_max;
+                                           camera)) {
+      auto same = std::find_if(view_cameras_.begin(), view_cameras_.end(), [&](const ViewCamera& v) {
+        return std::abs(v.camera.linearize_mul - camera.linearize_mul) <= 0.02f * std::abs(camera.linearize_mul) &&
+               std::abs(v.camera.linearize_add - camera.linearize_add) <= 0.02f && v.z[0] == viewport_info.z_min &&
+               v.z[1] == viewport_info.z_max;
+      });
+      if (same != view_cameras_.end()) {
+        ++same->votes;
+      } else if (view_cameras_.size() < 16) {
+        view_cameras_.push_back({camera, {viewport_info.z_min, viewport_info.z_max}, 1});
+      }
     }
   }
   bool jittered = jitter_on_ && output_sized;

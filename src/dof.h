@@ -26,7 +26,10 @@ class DepthOfField {
   // far_end.
   struct Focus {
     float near_begin = 0.0f, near_end = 0.0f, far_begin = 0.0f, far_end = 0.0f;
-    float strength = 0.0f;  // 0 to 1, the disc's size
+    // 0 to 1. The game's is the blur's share over the sharp picture, below 1 in its wide shots, whose subject is beyond
+    // the focus: so here, with smaller discs too.
+    float strength = 0.0f;
+    float size = 1.0f;  // the discs', 1 as the game's blur
   };
   bool Initialize(Diligent::IRenderDevice* device);
   bool active() const { return gather_srb_ != nullptr; }
