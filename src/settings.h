@@ -340,7 +340,8 @@ class Settings final : public rex::SettingOwner {
               "The main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter than white "
                     "keeps its shape and its color, brought back below white at the view's end (D-next-28), for a game "
                     "whose profile gives the view's end. How much, 1 as measured, 2 at most. 0: the game's own; if it "
-                    "is above 0 at startup it can be turned off and on while the game runs. Not with an upscaling mode");
+                    "is above 0 at startup it can be turned off and on while the game runs. Not with an "
+                    "upscaling mode");
   // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
