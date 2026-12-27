@@ -1426,6 +1426,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       scene_start_z_[1] = viewport_info.z_max;
       view_camera_found_ = false;
       if (ray_tracing_ && !scene_testing_depth_) ray_tracing_->Clear();
+      if (world_vote_ && !scene_testing_depth_) world_vote_->Clear();
     }
   }
   // D178: the ambient occlusion's camera, from the first draw of the view that has one.
@@ -1521,6 +1522,17 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
   }
 
   // D-next-12: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
+  if (world_vote_ && !waiting_for_scene_ && output_sized && state.depth_write && !vertex_registers_.empty()) {
+    uint32_t matrix = 0;
+    bool transposed = false;
+    AmbientOcclusion::Camera camera;
+    if (CameraVote::FindMatrix(vertex_constants_.data(), vertex_registers_.data(), uint32_t(vertex_registers_.size()),
+                               matrix, transposed) &&
+        AmbientOcclusion::CameraFromMatrix(CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed),
+                                           camera)) {
+      world_vote_->Add(camera.view);
+    }
+  }
   if (ray_tracing_ && !waiting_for_scene_ && output_sized && state.depth_write) {
     bool shiny = false, mapped = false, marked = false;
     if (pixel_shader) {

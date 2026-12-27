@@ -37,13 +37,14 @@
 #include "TopLevelAS.h"
 
 #include "ao.h"
+#include "world_vote.h"
 
 namespace native_x_renderer {
 
 class RayTracing {
  public:
   enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections, kBounce, kShadows };
-  using Matrix = std::array<float, 12>;  // AmbientOcclusion::Camera::view's
+  using Matrix = WorldVote::Matrix;
   static Debug ParseDebug(std::string_view name);
   // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-13) or
   // the reflections (D-next-14).
@@ -106,9 +107,8 @@ class RayTracing {
   void Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch);
   void Skipped(Skip why) { ++skipped_[why]; }
   void Clear();
-  // A draw's own space to view space. Most of a view's draws have the world's camera in their constants, some their own
-  // object's: the one most of them give is the world's (D-next-14).
-  void VoteWorld(const Matrix& view);
+  // A draw's own space to view space (D-next-14).
+  void VoteWorld(const Matrix& view) { world_vote_.Add(view); }
   // The view's draws, `camera` its projection. `keep`: the view goes on, and is taken again with them.
   std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera, bool keep = false);
 
@@ -180,7 +180,7 @@ class RayTracing {
   std::map<std::tuple<Diligent::IShader*, uint32_t, bool>, GlossPipeline> gloss_pipelines_;
   std::shared_ptr<View> view_ = std::make_shared<View>();
   std::array<uint32_t, kSkipCount> skipped_{};
-  std::vector<std::pair<Matrix, uint32_t>> world_votes_;
+  WorldVote world_vote_;
   uint64_t views_ = 0, draws_ = 0, triangles_ = 0;
 
   // The recording thread.

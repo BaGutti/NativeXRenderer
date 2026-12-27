@@ -331,6 +331,8 @@ bool ReflectionsReady();
 bool BouncedLightReady();
 // The same for the ray traced shadows (native_x_renderer_ray_shadows, D-next-17).
 bool RayShadowsReady();
+// Whether the dust (native_x_renderer_dust, D-next-22) can be turned off and on now: the game started with it.
+bool DustReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,

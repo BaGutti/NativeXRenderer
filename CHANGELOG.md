@@ -46,6 +46,7 @@ that line.
 - `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-17). They
   and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-20).
 - The reflections stay sharp near what they mirror (D-next-18).
+- `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-22); it needs no ray tracing.
 
 ### Fixed
 

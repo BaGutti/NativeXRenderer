@@ -163,6 +163,8 @@ class DrawPath {
   void PrepareMemoryForRead();
   // D-next-12: the main view's draws that write depth are added to this scene (null: none).
   void SetRayTracing(RayTracing* scene) { ray_tracing_ = scene; }
+  // D-next-22: the main view's draws that write depth vote for the world's camera here (null: none).
+  void SetWorldVote(WorldVote* vote) { world_vote_ = vote; }
   bool view_camera(AmbientOcclusion::Camera& camera, float& z_min, float& z_max) const {
     if (!view_camera_found_) return false;
     camera = view_camera_;
@@ -304,6 +306,7 @@ class DrawPath {
                   uint64_t index_offset, Diligent::VALUE_TYPE index_type, bool shiny,
                   const RayTracing::Gloss& gloss);
   RayTracing* ray_tracing_ = nullptr;
+  WorldVote* world_vote_ = nullptr;
   bool ray_tracing_buffers_set_ = false;
   void KeepMotionDraw(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                       const PipelineState& state, const uint8_t* previous_constants,

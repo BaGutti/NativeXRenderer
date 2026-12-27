@@ -1089,21 +1089,7 @@ void RayTracing::Clear() {
   view_->draws.clear();
   view_->data.clear();
   view_->triangles = 0;
-  world_votes_.clear();
-}
-
-void RayTracing::VoteWorld(const Matrix& view) {
-  for (auto& [matrix, votes] : world_votes_) {
-    bool same = true;
-    for (size_t i = 0; same && i < matrix.size(); ++i) {
-      same = std::abs(matrix[i] - view[i]) <= (i % 4 == 3 ? 0.01f : 0.001f);
-    }
-    if (same) {
-      ++votes;
-      return;
-    }
-  }
-  if (world_votes_.size() < 64) world_votes_.push_back({view, 1});
+  world_vote_.Clear();
 }
 
 std::shared_ptr<const RayTracing::View> RayTracing::Take(const AmbientOcclusion::Camera& camera, bool keep) {
@@ -1114,14 +1100,8 @@ std::shared_ptr<const RayTracing::View> RayTracing::Take(const AmbientOcclusion:
     draw.view_scale[0] = camera.tan_half_fov_x;
     draw.view_scale[1] = camera.tan_half_fov_y;
   }
-  uint32_t most = 0;
-  for (const auto& [matrix, votes] : world_votes_) {
-    if (votes > most) {
-      most = votes;
-      view->world = matrix;
-    }
-  }
-  if (!keep) world_votes_.clear();
+  view->world = world_vote_.Result();
+  if (!keep) world_vote_.Clear();
   view_->draws.reserve(view->draws.size());
   view_->data.reserve(view->data.size());
   ++views_;

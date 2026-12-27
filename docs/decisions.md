@@ -7553,3 +7553,21 @@ before and 22.3 % now.
 
 **Limits:** the game lights a mouth's inside with no shadow of the lips, which this leaves as it is. No shot of a mouth
 lit by the rays alone was caught to compare.
+
+## D-next-22 — Dust in the lights (2026-12-26, BaGutti)
+
+**Decision:** `dust` (0, off, by default; the strength, 1 as measured, up to 3) adds motes that float in the air of the
+main 3D view, at its end, before the game's post-processing blurs and glows them with the rest.
+- A compute shader places 16384 motes in a box of 14 units a side that repeats through the world, so they are fixed in
+  it (with a slow draft) and always around the camera, wherever a shot cuts to. Nothing is kept between frames.
+- A mote's light is the average of 12 of the view's pixels around it, near and wide: the game's lights are not known,
+  but where the view is lit, so is the air. In the dark there is no dust, and over a white screen it is not seen.
+- The view's depth hides those behind something. Under 2 units from the camera they fade, and no mote is wider than
+  0.5 % of the view's height: a long lens made balls of them.
+- The world's camera is the one most of the view's draws have (D-next-14), counted for the dust alone, so it needs
+  neither the ray tracing nor a card that has it.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock): under 0.06 ms a frame, the least `gpu_passes` lists.
+
+**Limits:** the game blurs by the depth of what is behind a mote, not by the mote's own. Temporal upscalers get no
+motion for them. The second frame of a view drawn over two (D159) adds none.

@@ -310,6 +310,11 @@ class Settings final : public rex::SettingOwner {
                     "measured, 1.5 at most. 0: none, if this, the bounced light or the reflections are above 0 at "
                     "startup it can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
+  REX_SETTING(f64, dust, 0.0,
+              "Dust that floats in the main 3D view's lights (D-next-22), lit by the view's own colors. Its strength, "
+                    "1 as measured, 3 at most. 0: none; if it is above 0 at startup it can be turned off and on while "
+                    "the game runs");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
@@ -521,6 +526,7 @@ inline constexpr struct {
     {"native_x_renderer_reflections", "native_x_renderer.reflections"},
     {"native_x_renderer_bounced_light", "native_x_renderer.bounced_light"},
     {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
+    {"native_x_renderer_dust", "native_x_renderer.dust"},
     {"native_x_renderer_ray_tracing_debug", "native_x_renderer.ray_tracing_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},
