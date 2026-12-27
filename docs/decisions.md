@@ -7344,7 +7344,9 @@ interval stayed at 6.06 ms (165 FPS, the display's limit) with it on and off.
 
 **Limits:** alpha-tested triangles are solid to a ray. Only what the game draws for the view is in the scene: nothing
 behind the camera or culled. Draws that sample textures for their vertices are left out. With a view split over two
-frames (D159) the scene is not complete. In the menus most rays stop nearer than the game's depth, not
+frames (D159) the scene is not complete, so no effect with rays runs there (D-next-13 to D-next-17: the ambient
+occlusion comes from the depth alone), nor the dust and the smoke (D-next-22, D-next-23): the log says `0 views` while
+the settings are on. A game with such a split has to draw its whole scene in each frame for them. In the menus most rays stop nearer than the game's depth, not
 looked into. Not tested on Windows, on NVIDIA or Intel, or in another game.
 
 ## D-next-13 — The ambient occlusion with rays through the view's scene (2026-12-25, BaGutti)
