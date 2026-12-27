@@ -7574,8 +7574,8 @@ motion for them. The second frame of a view drawn over two (D159) adds none.
 
 ## D-next-23 — Smoke in the light beams (2026-12-27, BaGutti)
 
-**Decision:** `smoke` (0, off, by default; the strength, 1 as measured, up to 1.5) gives the light in the air of the main
-3D view the thick and thin places of a smoke that rises through the venue. The beams of the game are smooth cones.
+**Decision:** `smoke` (0, off, by default; the strength, 1 as measured, up to 1.5) gives the light in the air of the
+main 3D view the thick and thin places of a smoke that rises through the venue. The beams of the game are smooth cones.
 - The light in the air is what the translucent draws added: the view's color less the ambient occlusion's copy of the
   surfaces under them (D188), at the copy's size. So it needs the ambient occlusion with `ao_spare_translucent`; a game
   whose beams test no depth needs `ao_spare_untested` too. A surface drawn after its light is left as it is.
