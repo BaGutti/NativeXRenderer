@@ -7706,7 +7706,7 @@ color are the same white, a flare is a flat patch.
 - 5.56 and 5.82 ms of graphics card a frame in a still shot. In play it held 165 FPS.
 - 493 patched shaders, all valid for `spirv-val`.
 
-**Limits:** white itself comes out a little below (0.93). Not with the reduced targets of an upscaling mode. HDR output
+**Limits:** white itself comes out a little below (0.93). With the reduced targets of an upscaling mode since D-next-30. HDR output
 is another matter: this stays within the 8 bits the game's screen effects work in.
 
 ## D-next-29 — AMD FSR 4 on Linux, behind the `fsr_*` modes (2026-12-27)
@@ -7720,7 +7720,7 @@ Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor
 - Not fetched nor built here: `NATIVE_X_RENDERER_FSR4_LIBRARY` names one, copied beside the executable. Asked at startup
   whether it runs on the GPU; SMAA where it is missing or does not.
 - The jitter, the motion vectors and the place in the frame are D116's. The view's end brings the scene in floats
-  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native`, not with the modes that upscale.
+  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native` (with the modes that upscale since D-next-30).
 - The device enables what its shaders need, only with an `fsr_*` mode and as the GPU has it: 8-bit float cooperative
   matrices (RDNA 4), integer dot products (the network for other GPUs), the Vulkan memory model, variable pointers,
   subgroup size control, 8 and 16-bit types, extended storage image formats.
@@ -7734,3 +7734,18 @@ Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor
 - The network for other GPUs (INT8, forced with `FSR4UP_INT8=i8`) looks right on this one too, at about 153 FPS.
 
 **Limits:** tried on this GPU alone. No frame generation.
+
+## D-next-30 — The light above white with an upscaling mode (2026-12-27)
+
+**Symptom:** `highlights` (D-next-28) turned itself off with every mode that draws the 3D view smaller.
+
+**Decision:** `RenderTargets::Kind::kReducedExtended`, the scene's color surface at the reduced scale (D49) and in
+floats. At the view's end the pass of D-next-28 writes it into the usual reduced target, before the upscaler or the
+spatial filter takes that one. Only in the reduced targets: what a frame draws outside its view stays in 8 bits.
+
+**Results** (RX 9070 XT, all the effects on): Las Vegas and the awards show with `fsr_quality`, Las Vegas with a
+`scene_scale` of 0.75 and SMAA, in one frame and over two (D159): the picture is right and 161 to 165 FPS of 165, but
+for one window at 153.
+
+**Limits:** a `resolution_scale` of 2 (2560x1440) with `fsr_quality` (from 1706x960), shown on a 1920x1080 screen, came
+out no sharper than `fsr_native` at 1920x1080 in the same shot; `fsr_native` at 2560x1440 ran at about 128 FPS.

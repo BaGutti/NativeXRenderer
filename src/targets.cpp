@@ -200,7 +200,8 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
     return found;
   };
   uint32_t guest_format = std::get<4>(std::get<0>(key));
-  bool reduced = kind == Kind::kReduced, shadow = kind == Kind::kShadow, native = kind == Kind::kNative;
+  const bool reduced = kind == Kind::kReduced || kind == Kind::kReducedExtended;
+  bool shadow = kind == Kind::kShadow, native = kind == Kind::kNative;
   auto it = targets_.find(key);
   if (it != targets_.end()) {
     it->second.last_used = frame_;
@@ -210,7 +211,8 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
   target.last_used = frame_;
 
   TEXTURE_FORMAT format = s.depth ? HostDepthFormat(guest_format, depth_unorm24_) : HostColorFormat(guest_format);
-  const bool extended = kind == Kind::kExtended && format == TEX_FORMAT_RGBA8_UNORM;
+  const bool extended =
+      (kind == Kind::kExtended || kind == Kind::kReducedExtended) && format == TEX_FORMAT_RGBA8_UNORM;
   if (extended) format = TEX_FORMAT_RGBA16_FLOAT;
   if (format == TEX_FORMAT_UNKNOWN) {
     REXLOG_WARN("[native_x_renderer] render target format {} not supported", guest_format);
@@ -219,7 +221,8 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
   TextureDesc desc;
   std::string name = std::string(s.depth ? "NativeXRenderer depth " : "NativeXRenderer color ") + std::to_string(s.width) +
                      "x" + std::to_string(s.height) + " base " + std::to_string(s.edram_base()) +
-                     (reduced ? " reduced" : shadow ? " shadow" : native ? " native" : extended ? " extended" : "");
+                     (reduced ? " reduced" : shadow ? " shadow" : native ? " native" : "") +
+                     (extended ? " extended" : "");
   static const RenderScale kNativeScale;
   const RenderScale& scale = reduced ? reduced_scale_ : shadow ? shadow_scale_ : native ? kNativeScale : scale_;
   desc.Name = name.c_str();

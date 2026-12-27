@@ -56,6 +56,7 @@ that line.
 - On Linux, AMD FSR 4 behind `antialiasing`'s `fsr_*` modes (native antialiasing and upscaling), with the library that
   fsr4up-vk builds beside the game (`NATIVE_X_RENDERER_FSR4_LIBRARY`); SMAA without it or on a GPU that cannot run it
   (D-next-29).
+- `highlights` with the upscaling modes too: the 3D view's reduced target in floats (D-next-30).
 - `highlights` (off by default): the main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter
   than white keeps its shape and its color, brought back below white at the view's end (D-next-28). Not with an
   upscaling mode yet.

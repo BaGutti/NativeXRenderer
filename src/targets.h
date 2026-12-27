@@ -120,8 +120,9 @@ struct Freed {
 class RenderTargets {
  public:
   // The scale a host target is at: the render scale, the reduced one (D49), the shadow maps' (D92) or 1, the guest's
-  // (D127). kExtended: at the render scale, a k_8_8_8_8 color surface in floats (D-next-28).
-  enum class Kind : uint8_t { kRender, kReduced, kShadow, kNative, kExtended };
+  // (D127). kExtended: at the render scale, a k_8_8_8_8 color surface in floats (D-next-28); kReducedExtended: at the
+  // reduced one (D-next-30).
+  enum class Kind : uint8_t { kRender, kReduced, kShadow, kNative, kExtended, kReducedExtended };
 
   void Initialize(Diligent::IRenderDevice* device, const RenderScale& scale);
   // The scale of the reduced targets (D49).

@@ -971,10 +971,11 @@ HostTarget* TargetFor(const GuestSurface& surface, Binding binding = Binding::kU
   // D175: below the game's resolution, every surface not of the output size at least at its guest size.
   bool native = (g_unscaled_fractions && fraction) || (g_below_guest && surface && !output_size && !shadow);
   // D-next-28: before the view's end; what is drawn over it, the highway and the HUD, goes in the game's 8 bits.
-  const bool extended = g_extended && !g_extended_ended && output_size && !surface.depth && !surface.msaa() &&
-                        surface.edram_base() == *g_extended_base;
+  // With an upscaling mode only in the reduced targets (D-next-30): what a frame draws outside its view is 8 bits.
+  const bool extended = g_extended && !g_extended_ended && output_size && reduced == g_reduced && !surface.depth &&
+                        !surface.msaa() && surface.edram_base() == *g_extended_base;
   using Kind = RenderTargets::Kind;
-  HostTarget* target = g_targets.Get(surface, reduced    ? Kind::kReduced
+  HostTarget* target = g_targets.Get(surface, reduced    ? (extended ? Kind::kReducedExtended : Kind::kReduced)
                                               : native   ? Kind::kNative
                                               : shadow   ? Kind::kShadow
                                               : extended ? Kind::kExtended
@@ -1057,7 +1058,7 @@ void ResetFrameView() {
   g_view_ended = false;
   // D-next-28: the second frame of a view over two goes on in the target of the first.
   if (!paused) {
-    g_extended = g_highlights.active() && GetSettings().highlights.Get() > 0.0 && !g_reduced && g_extended_base;
+    g_extended = g_highlights.active() && GetSettings().highlights.Get() > 0.0 && g_extended_base;
   }
   g_extended_ended = false;
   g_auto_view_done = false;
@@ -2342,11 +2343,17 @@ void ApplyRayTracing() {
 // was not in floats); what follows in the frame uses that one.
 HostTarget* EndExtended(const GuestSurface& surface) {
   if (!g_extended || g_extended_ended) return nullptr;
-  HostTarget* from = TargetFor(surface);
+  HostTarget* from = g_scene_color && g_scene_color->extended ? g_scene_color : TargetFor(surface);
   if (!from || !from->extended) return nullptr;
   g_extended_ended = true;
-  HostTarget* to = TargetFor(surface);
+  using Kind = RenderTargets::Kind;
+  HostTarget* to = g_targets.Get(surface, from->reduced ? Kind::kReduced : Kind::kRender);
   if (!to || !to->view) return nullptr;
+  // D-next-30: the reduced target in 8 bits is the view's from here, for the upscaler and for PromoteReduced.
+  if (from->reduced) {
+    std::erase_if(g_reduced_used, [&](const auto& used) { return used.second == from || used.second == to; });
+    g_reduced_used.emplace_back(surface, to);
+  }
   PassScope pass(PassTimer::kHighlights);
   Record([srv = from->srv, view = to->view,
           strength = float(std::clamp(GetSettings().highlights.Get(), 0.0, 2.0))](IDeviceContext* context) {
@@ -3610,8 +3617,6 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       if (views == "hooks" || (views != "auto" && profile.view_hooks) || !profile.upscale_resolve_caller) {
         REXLOG_WARN("[native_x_renderer] highlights: the view's end is known only with the views found from the draws "
                     "and an upscale point in the profile (D119): off");
-      } else if (g_reduced) {
-        REXLOG_WARN("[native_x_renderer] highlights: not with an upscaling mode: off");
       } else if (g_highlights.Initialize(device->device()) && !g_auto_views) {
         g_auto_views = true;
         g_pair_views = profile.view_pause_outer_caller != 0;
