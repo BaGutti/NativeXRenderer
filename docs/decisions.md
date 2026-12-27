@@ -7536,3 +7536,20 @@ light, one of 0.03 takes a third of what it did, one of 0.5 nine tenths.
 FPS (the worst 600 frames, 164; one run).
 
 **Limits:** a surface the game leaves in the dark is taken for a dark one, and gets less of the bounced light.
+
+## D-next-21 — Faces: no more color than the light has, no light through the lips (2026-12-26, BaGutti)
+
+**Symptom:** faces too saturated under colored lights, and light inside open mouths.
+
+**Decision:**
+- The bounced light's colors, 1.6 times as strong since D-next-16 for gray walls and floors to show them, are so only
+  on what is gray in the view. What has a color of its own, as skin, multiplies the light's by it already.
+- A bounce nearer than 0.15 units fades, to nothing at 0.03. The view's color is taken for what a ray meets within 0.08
+  units of the view's depth, so the inside of a lip had the lit skin's outside.
+
+**Results** (RX 9070 XT, RADV, GH: Warriors of Rock, `bounced_light` 2.25, stripes of the same nine frames, Everpop
+Awards): of the pixels neither dark nor white, 24.2 % are very saturated without the bounced light, 27.6 % with it
+before and 22.3 % now.
+
+**Limits:** the game lights a mouth's inside with no shadow of the lips, which this leaves as it is. No shot of a mouth
+lit by the rays alone was caught to compare.

@@ -621,6 +621,9 @@ void main() {
         // What is near counts more than it would: the game's own ambient light has the far part, and all of it again
         // would gray the view.
         light /= 1.0 + far * far * (1.0 / 64.0);
+        // D-next-21. What is nearer than the view's depths tell apart is a surface's own other side: the lips from
+        // inside a mouth, whose lit skin is outside.
+        light *= smoothstep(0.03, 0.15, far);
         float count = min(last.a + 1.0, kViews);
         result = vec4(mix(last.rgb, light, 1.0 / count), count);
       }
@@ -765,7 +768,10 @@ void main() {
     float most = max(color.r, max(color.g, color.b));
     vec3 own = 1.2 * most / (most + 0.25) * mix(vec3(1.0), color / max(most, 1e-4), 0.5);
     // Beside a surface in full light nothing turns white, as with the reflections of materials.
-    result = max(mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, 1.6), 0.0) * 3.0 * bounce;
+    // Its colors a little stronger on what is gray, not on what has a color of its own, as skin (D-next-21).
+    float colored = 1.0 - min(color.r, min(color.g, color.b)) / max(most, 1e-4);
+    float stronger = mix(1.6, 1.0, smoothstep(0.1, 0.4, colored));
+    result = max(mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, stronger), 0.0) * 3.0 * bounce;
     // A third of white at most, and as much more as the strength is over 1.
     float bright = max(result.r, max(result.g, result.b)) * 3.0 / max(bounce, 1.0);
     result = result / sqrt(1.0 + bright * bright) * own;
