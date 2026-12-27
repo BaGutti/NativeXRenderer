@@ -7612,5 +7612,5 @@ leaves its own blur out of its composite while the call returns true.
 **Limits:** light beams and haze have the depth of what is behind them, as in the game's.
 
 **The view's camera (D178) is now the one most of its draws have,** not its first draw's. GH Warriors of Rock draws a
-few objects (5 of some 400 draws) with a projection of their own, planes at 0.3 and 30 for 0.1 and 500, and in some frames
-one of them comes first: everything was then read as far and the whole picture blurred for that frame.
+few objects (5 of some 400 draws) with a projection of their own, planes at 0.3 and 30 for 0.1 and 500, and in some
+frames one of them comes first: everything was then read as far and the whole picture blurred for that frame.
