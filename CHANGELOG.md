@@ -49,6 +49,8 @@ that line.
 - `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-22); it needs no ray tracing.
 - `smoke` (off by default): smoke rises through the main 3D view's light beams (D-next-23); it needs the ambient
   occlusion.
+- `depth_of_field` (0, the game's own, by default) and `BlurBackground`: the depth of field at the output's resolution,
+  with discs as a lens makes (D-next-24).
 
 ### Fixed
 

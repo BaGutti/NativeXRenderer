@@ -41,6 +41,9 @@ bool BouncedLightReady();
 bool RayShadowsReady();
 bool DustReady();
 bool SmokeReady();
+bool DepthOfFieldReady();
+// See native_x_renderer::BlurBackground.
+bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength);
 void SetGameAspectBox(bool on);
 // See native_x_renderer::BeginView and native_x_renderer::EndViewGeometry.
 void BeginView(const float* scene_view_projection);

@@ -321,6 +321,11 @@ class Settings final : public rex::SettingOwner {
                     "0: none; if it is above 0 at startup it can be turned off and on while the game runs. Needs the "
                     "ambient occlusion with native_x_renderer_ao_spare_translucent");
   // renderer.cpp
+  REX_SETTING(f64, depth_of_field, 0.0,
+              "The depth of field at the output's resolution in place of the game's blurred small copy (D-next-24), "
+                    "for a game whose hook gives its focus. The blur's size, 1 the game's, 2 at most. 0: the game's "
+                    "own; if it is above 0 at startup it can be turned off and on while the game runs");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
@@ -534,6 +539,7 @@ inline constexpr struct {
     {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
     {"native_x_renderer_dust", "native_x_renderer.dust"},
     {"native_x_renderer_smoke", "native_x_renderer.smoke"},
+    {"native_x_renderer_depth_of_field", "native_x_renderer.depth_of_field"},
     {"native_x_renderer_ray_tracing_debug", "native_x_renderer.ray_tracing_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},

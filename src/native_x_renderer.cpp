@@ -130,6 +130,7 @@ bool BouncedLightReady() { return g_renderer && renderer::BouncedLightReady(); }
 bool RayShadowsReady() { return g_renderer && renderer::RayShadowsReady(); }
 bool DustReady() { return g_renderer && renderer::DustReady(); }
 bool SmokeReady() { return g_renderer && renderer::SmokeReady(); }
+bool DepthOfFieldReady() { return g_renderer && renderer::DepthOfFieldReady(); }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 
@@ -143,6 +144,10 @@ void BeginView(const float* scene_view_projection) {
 
 void EndViewGeometry() {
   if (g_renderer) renderer::EndViewGeometry();
+}
+
+bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength) {
+  return g_renderer && renderer::BlurBackground(near_begin, near_end, far_begin, far_end, strength);
 }
 
 void ResetTemporalHistory() {

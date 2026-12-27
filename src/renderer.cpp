@@ -30,6 +30,7 @@
 #include "gamma.h"
 #include "overlay.h"
 #include "queries.h"
+#include "dof.h"
 #include "dust.h"
 #include "ray_tracing.h"
 #include "scaling.h"
@@ -125,6 +126,17 @@ AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
 Dust g_dust;               // D-next-22
 Smoke g_smoke;             // D-next-23
+DepthOfField g_dof;        // D-next-24
+// The finished scene's copy (the upscale point's), the depth and the camera of its view, until it is blurred.
+struct FinishedScene {
+  ResolvedTexture* copy = nullptr;
+  bool view = false, blurred = false;
+  GuestSurface depth;
+  AmbientOcclusion::Camera camera;
+  float z_min = 0.0f, z_max = 1.0f;
+};
+FinishedScene g_finished;
+std::atomic<bool> g_dof_works{false};  // the last one asked for was drawn: the game leaves its own out
 WorldVote g_air_world;     // for both
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
 float g_bounce = 0.0f;          // the bounced light's (D-next-16)
@@ -464,7 +476,7 @@ class PassTimer {
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
     kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
-    kReflectionsFilter, kDust, kSmoke
+    kReflectionsFilter, kDust, kSmoke, kDepthOfField
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -513,7 +525,8 @@ class PassTimer {
                                          "ambient occlusion", "ray tracing positions",
                                          "ray tracing structures", "ray tracing debug view", "reflections",
                                          "ray tracing seen places", "ray traced shadows", "bounced light",
-                                         "reflections' materials", "reflections' filter", "dust", "smoke"};
+                                         "reflections' materials", "reflections' filter", "dust", "smoke",
+                                         "depth of field"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1238,7 +1251,7 @@ void ExecuteDraw(const Command& c) {
                                             g_view_lod_bias != 0.0f) &&
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
-  g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active() || g_dust.active()) && g_auto_views);
+  g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active() || g_dust.active() || g_dof.active()) && g_auto_views);
   const bool air = (g_dust.active() && GetSettings().dust.Get() > 0.0) ||
                    (g_smoke.active() && GetSettings().smoke.Get() > 0.0);
   g_draw->SetWorldVote(air && !g_view_ended ? &g_air_world : nullptr);
@@ -1630,6 +1643,13 @@ void ExecuteResolve(const Command& c) {
   }
   // D174: the scene antialiased on its reduced image before the spatial filter: not again at this copy.
   bool antialiased_before = false;
+  if (upscale_copy) {
+    g_finished = {};
+    if (g_dof.active() && g_scene_view && g_scene_depth) {
+      g_finished.depth = g_scene_depth_surface;
+      g_finished.view = AmbientOcclusionCamera(g_finished.camera, g_finished.z_min, g_finished.z_max);
+    }
+  }
   if (upscale_copy && g_scene_view) {
     UpscaleScene();
     g_auto_view_done = true;
@@ -1884,6 +1904,7 @@ void ExecuteResolve(const Command& c) {
       g_scene_antialiased = true;
     }
   }
+  if (upscale_copy) g_finished.copy = target;  // D-next-24
   if (g_draw) g_draw->TargetsChanged();
   g_resolved.Touch(target, ResolveGuestBytes(c.fetch[0], c.fetch[5], format, width, height, slices, cube, volume));
   ++g_stats.resolves;
@@ -2368,6 +2389,27 @@ void UpscaleScene() {
   }
   PromoteReduced(upscaled ? g_scene_color : nullptr);
   g_scene_color = g_scene_depth = nullptr;
+}
+
+// D-next-24: the finished scene's copy blurred by the shot's focus. A copy blurred already (a frame that shows the last
+// one's scene again) stays as it is.
+void ExecuteBlurBackground(const Command& c) {
+  if (g_finished.blurred) return;
+  const float size = float(std::clamp(GetSettings().depth_of_field.Get(), 0.0, 2.0));
+  HostTarget* depth = g_finished.copy && g_finished.view ? TargetFor(g_finished.depth) : nullptr;
+  ITextureView* view = depth && depth->srv && depth->samples == 1 ? g_finished.copy->SliceView(0) : nullptr;
+  const bool works = view && g_finished.copy->srv && size > 0.0f;
+  g_dof_works.store(works, std::memory_order_relaxed);
+  if (!works) return;
+  g_finished.blurred = true;
+  const DepthOfField::Focus focus{c.matrix[0], c.matrix[1], c.matrix[2], c.matrix[3], c.matrix[4] * size};
+  if (focus.strength <= 0.0f) return;
+  PassScope pass(PassTimer::kDepthOfField);
+  Record([view, srv = g_finished.copy->srv, depth_srv = depth->srv, finished = g_finished,
+          focus](IDeviceContext* context) {
+    g_dof.Draw(context, view, srv, depth_srv, finished.camera, finished.z_min, finished.z_max, focus);
+  });
+  if (g_draw) g_draw->TargetsChanged();
 }
 
 void ExecuteEndViewGeometry() {
@@ -3463,6 +3505,17 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
                     "off");
       }
     }
+    if (GetSettings().depth_of_field.Get() > 0.0) {
+      std::string views = GetSettings().views.Get();
+      bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
+      if (hooks || !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] depth of field: the finished scene's copy is known only with the views found "
+                    "from the draws and an upscale point in the profile (D119): the game's");
+      } else if (g_dof.Initialize(device->device()) && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
+      }
+    }
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
     {
       float bias = float(GetSettings().texture_lod_bias.Get());
@@ -3764,6 +3817,8 @@ bool DustReady() { return g_dust.active(); }
 
 bool SmokeReady() { return g_smoke.active(); }
 
+bool DepthOfFieldReady() { return g_dof.active(); }
+
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 
 void SetGameAspectBox(bool on) {
@@ -3785,6 +3840,16 @@ void EndViewGeometry() {
   HookCommand h;
   h.type = Command::Type::kEndViewGeometry;
   AddHookCommand(h);
+}
+
+bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength) {
+  if (!g_dof.active() || GetSettings().depth_of_field.Get() <= 0.0) return false;
+  HookCommand h;
+  h.type = Command::Type::kBlurBackground;
+  h.matrix = {near_begin, near_end, far_begin, far_end, strength};
+  h.has_matrix = true;
+  AddHookCommand(h);
+  return g_dof_works.load(std::memory_order_relaxed);
 }
 
 void ResetTemporalHistory() {
@@ -4290,6 +4355,9 @@ void Execute(Command& c) {
       break;
     case Command::Type::kEndViewGeometry:
       ExecuteEndViewGeometry();
+      break;
+    case Command::Type::kBlurBackground:
+      ExecuteBlurBackground(c);
       break;
     case Command::Type::kAspectBox:
       ExecuteAspectBox(c);

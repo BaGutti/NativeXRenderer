@@ -7588,3 +7588,23 @@ main 3D view the thick and thin places of a smoke that rises through the venue. 
 
 **Limits:** a translucent draw that is not light, a sprite or a glass, gets it too. No light is added where the game has
 none.
+
+## D-next-24 — The depth of field through a lens (2026-12-27, BaGutti)
+
+**Decision:** `depth_of_field` (0, the game's own, by default; 1 as wide as the game's blur, up to 2) blurs the finished
+scene's copy at the output's resolution, for a game that gives the shot's focus (`BlurBackground`, from its hook) and
+leaves its own blur out of its composite while the call returns true.
+- GH: Warriors of Rock blurs a 320x180 copy with 7 taps and mixes it over the sharp picture by the depth: soft halos
+  around the band, and a ghost of the sharp picture under the blur.
+- Each pixel gets a disc of its own size, gathered at half the size (112 samples) with what is behind the focus and what
+  is before it apart, so that a sharp character does not bleed into the background. Bright lights weigh more: discs.
+- The disc grows with the cube of the game's share: in many shots the subject itself is up to 0.4 out of focus, and
+  keeps its detail under the game's mix. A disc in proportion lost it.
+- The copy, not the scene's target: the composite and its motion blur read it. The game's passes still run, as its bloom
+  reads their copies. A copy already blurred is left alone. When a frame has no view, camera or copy, the call returns
+  false from the next frame on and the game blurs as before.
+- It needs the views found from the draws and the profile's upscale point (D119).
+
+**Results** (RX 9070 XT, RADV, 1920x1080, Metallica's Forum): 0.18-0.20 ms; 165 FPS (V-Sync) with it.
+
+**Limits:** light beams and haze have the depth of what is behind them, as in the game's.

@@ -335,6 +335,8 @@ bool RayShadowsReady();
 bool DustReady();
 // The same for the smoke in the light beams (native_x_renderer_smoke, D-next-23).
 bool SmokeReady();
+// The same for the depth of field (native_x_renderer_depth_of_field, D-next-24).
+bool DepthOfFieldReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,
@@ -358,6 +360,12 @@ void BeginView(const float* scene_view_projection);
 // The view's 3D drawing is done and its post-processing starts. For the main 3D view, DLAA runs here on its
 // color and depth, and the game's post-processing then reads the antialiased image.
 void EndViewGeometry();
+
+// The game's depth of field, from its hook, once the finished scene is copied and before a screen effect reads that
+// copy (D-next-24): sharp from `near_end` to `far_begin`, all blurred at `near_begin` and at `far_end`, in the game's units
+// of distance from the camera; `strength` 0 to 1. True: the copy is blurred by NativeXRenderer
+// (native_x_renderer_depth_of_field), so the game must not mix in its own blur in this frame.
+bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength);
 
 // The camera cut to another shot: the next application of DLSS or FSR 3.1 (and frame generation's next frame) starts
 // its history again, with no motion, as after a frame without the view (D158). DLSS and FSR keep the last frames'
