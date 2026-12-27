@@ -208,7 +208,10 @@ struct ResolvedTexture {
   uint64_t guest_hash = 0;
 
   // Every slice as a 2D array, as the translated shaders sample 2D and stacked textures (not a cube or a 3D texture).
-  Diligent::ITextureView* ArrayView() const { return cube || volume ? nullptr : array_view_; }
+  // Another picture shown in its place until its next resolve, where one is (D-next-26).
+  Diligent::ITextureView* ArrayView() const {
+    return cube || volume ? nullptr : instead_ ? instead_ : array_view_;
+  }
   // The six faces as a cube, for a cube texture.
   Diligent::ITextureView* CubeView() const { return cube ? array_view_ : nullptr; }
   // The 3D texture, for a volume (D-next-3).
@@ -229,6 +232,7 @@ struct ResolvedTexture {
  private:
   friend class ResolvedTextures;
   Diligent::ITextureView* array_view_ = nullptr;
+  Diligent::ITextureView* instead_ = nullptr;
   Diligent::RefCntAutoPtr<Diligent::ITextureView> slice_0_;
   std::vector<Diligent::RefCntAutoPtr<Diligent::ITextureView>> slice_views_;
   Diligent::RefCntAutoPtr<Diligent::ITexture> packed_;
@@ -268,6 +272,11 @@ class ResolvedTextures {
   // among the cube textures, or only among the others. nullptr if that one was invalidated (D70): the guest
   // memory holds newer data.
   ResolvedTexture* FindNewest(uint32_t address);
+  // What samples `texture` gets `view`, a 2D array of one slice, until its next resolve (D-next-26).
+  void ShowInstead(ResolvedTexture* texture, Diligent::ITextureView* view) {
+    texture->instead_ = view;
+    ++generation_;
+  }
   ResolvedTexture* FindNewest(uint32_t address, bool cube);
   // The 3D texture most recently resolved to `address` (D-next-3), as FindNewest.
   ResolvedTexture* FindNewestVolume(uint32_t address);

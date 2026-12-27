@@ -7636,3 +7636,17 @@ textures took 8.6 s and some 2.3 GB more memory. GH Warriors of Rock with its im
 
 **Limits:** D176's: flat DXT textures with the guest's components only, so not the normal maps (DXN). The first frames
 of a texture are the game's own.
+
+## D-next-26 — The bloom spread as through a lens (2026-12-27)
+
+**Decision:** `native_x_renderer_bloom` (0, the game's own, by default; 1 as measured, up to 2) takes the picture the
+game's composite adds to the scene and gives the composite another in its place, for a game whose hook says when it is
+ready (`SpreadBloom`, right after the bloom's passes: their last resolve is that picture; `src/bloom.cpp`).
+- GH: Warriors of Rock blurs its bloom at 160x90 and 320x180 with a few taps, sizes D127 keeps as on the console, and
+  its composite enlarges it with a bilinear filter: short halos, with steps, over everything that is bright.
+- That picture goes through five sizes, each half the one before, and back up, in linear light: a lamp or a flame glows
+  far, a dim wall does not. The result is three times as large (960x540), enlarged with a cubic filter and dithered.
+- **The light is moved, not added:** the far glow takes the place of 0.45 of the near one. Added, the picture was 19 %
+  brighter on average and dark clothes had a veil; moved, 3 %, and characters keep more contrast than with the game's.
+- What the game takes for bright, its colors and its strength stay the game's.
+- `ResolvedTextures::ShowInstead`: what samples a resolved texture gets another view, until its next resolve.

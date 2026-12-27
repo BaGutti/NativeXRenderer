@@ -337,6 +337,8 @@ bool DustReady();
 bool SmokeReady();
 // The same for the depth of field (native_x_renderer_depth_of_field, D-next-24).
 bool DepthOfFieldReady();
+// The same for the bloom (native_x_renderer_bloom, D-next-26).
+bool BloomReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,
@@ -366,6 +368,10 @@ void EndViewGeometry();
 // of distance from the camera; `strength` 0 to 1. True: the copy is blurred by NativeXRenderer
 // (native_x_renderer_depth_of_field), so the game must not mix in its own blur in this frame.
 bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength);
+
+// The game's bloom is ready, from its hook: the last picture it resolved is the one its composite adds to the scene, which
+// gets it spread further and smoother (native_x_renderer_bloom, D-next-26).
+void SpreadBloom();
 
 // The camera cut to another shot: the next application of DLSS or FSR 3.1 (and frame generation's next frame) starts
 // its history again, with no motion, as after a frame without the view (D158). DLSS and FSR keep the last frames'

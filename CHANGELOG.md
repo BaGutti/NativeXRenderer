@@ -51,6 +51,8 @@ that line.
   occlusion.
 - `depth_of_field` (0, the game's own, by default) and `BlurBackground`: the depth of field at the output's resolution,
   with discs as a lens makes (D-next-24).
+- `bloom` (0, the game's own, by default) and `SpreadBloom`: part of the game's bloom spread farther and smoother, as
+  through a lens (D-next-26).
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn
   and kept within `hd_textures_memory` (D-next-25).
 

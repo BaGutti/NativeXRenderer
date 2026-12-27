@@ -30,6 +30,7 @@
 #include "gamma.h"
 #include "overlay.h"
 #include "queries.h"
+#include "bloom.h"
 #include "dof.h"
 #include "dust.h"
 #include "ray_tracing.h"
@@ -127,6 +128,8 @@ RayTracing g_ray_tracing;  // D-next-12
 Dust g_dust;               // D-next-22
 Smoke g_smoke;             // D-next-23
 DepthOfField g_dof;        // D-next-24
+Bloom g_bloom;             // D-next-26
+ResolvedTexture* g_last_resolved = nullptr;  // what the last resolve wrote, in this frame
 // The finished scene's copy (the upscale point's), the depth and the camera of its view, until it is blurred.
 struct FinishedScene {
   ResolvedTexture* copy = nullptr;
@@ -477,7 +480,7 @@ class PassTimer {
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
     kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
-    kReflectionsFilter, kDust, kSmoke, kDepthOfField
+    kReflectionsFilter, kDust, kSmoke, kDepthOfField, kBloom
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -527,7 +530,7 @@ class PassTimer {
                                          "ray tracing structures", "ray tracing debug view", "reflections",
                                          "ray tracing seen places", "ray traced shadows", "bounced light",
                                          "reflections' materials", "reflections' filter", "dust", "smoke",
-                                         "depth of field"};
+                                         "depth of field", "bloom"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1911,6 +1914,7 @@ void ExecuteResolve(const Command& c) {
     g_finished.copy = target;
     g_finished.resolve = target->last_resolve;
   }
+  g_last_resolved = target;
   ++g_stats.resolves;
 }
 
@@ -2413,6 +2417,21 @@ void ExecuteBlurBackground(const Command& c) {
           focus](IDeviceContext* context) {
     g_dof.Draw(context, view, srv, depth_srv, finished.camera, finished.z_min, finished.z_max, focus);
   });
+  if (g_draw) g_draw->TargetsChanged();
+}
+
+// D-next-26: the game's finished bloom, its last resolve, spread; the composite then samples the result.
+void ExecuteSpreadBloom() {
+  const float strength = float(std::clamp(GetSettings().bloom.Get(), 0.0, 2.0));
+  ResolvedTexture* bloom = std::exchange(g_last_resolved, nullptr);
+  // A reduced copy of the screen, as a bloom is: not the scene itself, should a game's hook come at another moment.
+  if (!bloom || !bloom->srv || bloom->cube || bloom->volume || bloom->slices != 1 || strength <= 0.0f ||
+      bloom->guest_width > 640 || !g_bloom.Prepare(bloom->width, bloom->height)) {
+    return;
+  }
+  PassScope pass(PassTimer::kBloom);
+  Record([view = bloom->srv, strength](IDeviceContext* context) { g_bloom.Draw(context, view, strength); });
+  g_resolved.ShowInstead(bloom, g_bloom.Result(bloom->width, bloom->height));
   if (g_draw) g_draw->TargetsChanged();
 }
 
@@ -3509,6 +3528,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
                     "off");
       }
     }
+    if (GetSettings().bloom.Get() > 0.0) g_bloom.Initialize(device->device());
     if (GetSettings().depth_of_field.Get() > 0.0) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
@@ -3823,6 +3843,8 @@ bool SmokeReady() { return g_smoke.active(); }
 
 bool DepthOfFieldReady() { return g_dof.active(); }
 
+bool BloomReady() { return g_bloom.active(); }
+
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 
 void SetGameAspectBox(bool on) {
@@ -3854,6 +3876,13 @@ bool BlurBackground(float near_begin, float near_end, float far_begin, float far
   h.has_matrix = true;
   AddHookCommand(h);
   return g_dof_works.load(std::memory_order_relaxed);
+}
+
+void SpreadBloom() {
+  if (!g_bloom.active() || GetSettings().bloom.Get() <= 0.0) return;
+  HookCommand h;
+  h.type = Command::Type::kSpreadBloom;
+  AddHookCommand(h);
 }
 
 void ResetTemporalHistory() {
@@ -4007,6 +4036,7 @@ void ExecuteFrameEnd(const Command& c) {
       }
     }
     uint64_t keep_bytes = uint64_t(std::max(0, GetSettings().resolved_memory_mb.Get())) << 20;
+    g_last_resolved = nullptr;
     Freed targets = g_targets.EndFrame(unused_frames), resolved = g_resolved.EndFrame(unused_frames, keep_bytes);
     if (targets.count || resolved.count) {
       if (g_draw) g_draw->TargetsChanged();
@@ -4362,6 +4392,9 @@ void Execute(Command& c) {
       break;
     case Command::Type::kBlurBackground:
       ExecuteBlurBackground(c);
+      break;
+    case Command::Type::kSpreadBloom:
+      ExecuteSpreadBloom();
       break;
     case Command::Type::kAspectBox:
       ExecuteAspectBox(c);

@@ -131,6 +131,7 @@ bool RayShadowsReady() { return g_renderer && renderer::RayShadowsReady(); }
 bool DustReady() { return g_renderer && renderer::DustReady(); }
 bool SmokeReady() { return g_renderer && renderer::SmokeReady(); }
 bool DepthOfFieldReady() { return g_renderer && renderer::DepthOfFieldReady(); }
+bool BloomReady() { return g_renderer && renderer::BloomReady(); }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 
@@ -148,6 +149,10 @@ void EndViewGeometry() {
 
 bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength) {
   return g_renderer && renderer::BlurBackground(near_begin, near_end, far_begin, far_end, strength);
+}
+
+void SpreadBloom() {
+  if (g_renderer) renderer::SpreadBloom();
 }
 
 void ResetTemporalHistory() {

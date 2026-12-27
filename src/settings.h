@@ -326,6 +326,11 @@ class Settings final : public rex::SettingOwner {
                     "for a game whose hook gives its focus. The blur's size, 1 the game's, 2 at most. 0: the game's "
                     "own; if it is above 0 at startup it can be turned off and on while the game runs");
   // renderer.cpp
+  REX_SETTING(f64, bloom, 0.0,
+              "The game's bloom spread further and smoother, as light through a lens (D-next-26), for a game whose hook "
+                    "says when it is ready. The far glow's strength, 1 as measured, 2 at most. 0: the game's own; if it "
+                    "is above 0 at startup it can be turned off and on while the game runs");
+  // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
                     "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
@@ -577,6 +582,7 @@ inline constexpr struct {
     {"native_x_renderer_hd_textures", "native_x_renderer.hd_textures"},
     {"native_x_renderer_hd_textures_folder", "native_x_renderer.hd_textures_folder"},
     {"native_x_renderer_hd_textures_memory", "native_x_renderer.hd_textures_memory"},
+    {"native_x_renderer_bloom", "native_x_renderer.bloom"},
     {"native_x_renderer_texture_log", "native_x_renderer.texture_log"},
     {"native_x_renderer_texture_dump", "native_x_renderer.texture_dump"},
     {"native_x_renderer_prepare_pipelines", "native_x_renderer.prepare_pipelines"},
