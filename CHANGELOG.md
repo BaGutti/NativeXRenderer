@@ -53,6 +53,9 @@ that line.
   with discs as a lens makes (D-next-24).
 - `bloom` (0, the game's own, by default) and `SpreadBloom`: part of the game's bloom spread farther and smoother, as
   through a lens (D-next-26).
+- On Linux, AMD FSR 4 behind `antialiasing`'s `fsr_*` modes (native antialiasing and upscaling), with the library that
+  fsr4up-vk builds beside the game (`NATIVE_X_RENDERER_FSR4_LIBRARY`); SMAA without it or on a GPU that cannot run it
+  (D-next-29).
 - `highlights` (off by default): the main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter
   than white keeps its shape and its color, brought back below white at the view's end (D-next-28). Not with an
   upscaling mode yet.

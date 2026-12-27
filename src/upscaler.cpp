@@ -186,14 +186,12 @@ Upscaler::~Upscaler() = default;
 
 const char* Upscaler::ModeName(Provider provider, Mode mode) {
   if (provider == Provider::kFsr) {
-    switch (mode) {
-      case Mode::kDlaa: return "FSR 3.1 Native AA";
-      case Mode::kQuality: return "FSR 3.1 Quality";
-      case Mode::kBalanced: return "FSR 3.1 Balanced";
-      case Mode::kPerformance: return "FSR 3.1 Performance";
-      case Mode::kUltraPerformance: return "FSR 3.1 Ultra Performance";
-    }
-    return "FSR 3.1";
+    static const std::array<std::string, 5> kNames = [] {
+      std::array<std::string, 5> names{"Native AA", "Quality", "Balanced", "Performance", "Ultra Performance"};
+      for (std::string& name : names) name = std::string(Fsr::kName) + " " + name;
+      return names;
+    }();
+    return kNames[size_t(mode)].c_str();
   }
   switch (mode) {
     case Mode::kDlaa: return "DLAA";
@@ -314,7 +312,8 @@ bool Upscaler::InitializeFsr(uint32_t output_width, uint32_t output_height) {
       input_size_[1] = std::min(height, output_height);
     }
   }
-  REXLOG_INFO("[native_x_renderer] FSR 3.1 available; for a {}x{} output: {}", output_width, output_height, modes);
+  REXLOG_INFO("[native_x_renderer] {} available; for a {}x{} output: {}", Fsr::kName, output_width, output_height,
+              modes);
   // AMD's jitter phases for the ratio (8 for native AA).
   jitter_phases_ = Fsr::JitterPhases(input_size_[0], output_size_[0]);
   return true;

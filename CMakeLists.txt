@@ -312,6 +312,14 @@ if(EXISTS "${_nxr_ffx_dll}")
 else()
   unset(NATIVE_X_RENDERER_FFX_DLL CACHE)
 endif()
+# On Linux, FSR 4 (D-next-29) through the same API: amd_fidelityfx_upscaler_vk.so, which
+# https://github.com/auz466/fsr4up-vk builds from the shaders in AMD's own library. Not fetched nor built here: name one
+# to have it copied next to the game's executable, where fsr.cpp loads it from. Without it, SMAA.
+if(UNIX AND NOT APPLE)
+  target_compile_definitions(native_x_renderer PRIVATE NATIVE_X_RENDERER_FSR4=1)
+  set(NATIVE_X_RENDERER_FSR4_LIBRARY "" CACHE FILEPATH
+      "fsr4up-vk's amd_fidelityfx_upscaler_vk.so (AMD FSR 4), or empty")
+endif()
 rexglue_apply_target_settings(native_x_renderer)
 
 # Copies what NativeXRenderer needs at run time next to a game's executable: NVIDIA's DLSS runtime
@@ -332,5 +340,11 @@ function(native_x_renderer_copy_runtime target)
                        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NATIVE_X_RENDERER_FFX_DLL}"
                                "$<TARGET_FILE_DIR:${target}>"
                        COMMENT "Copying amd_fidelityfx_vk.dll for ${target}")
+  endif()
+  if(NATIVE_X_RENDERER_FSR4_LIBRARY)
+    add_custom_command(TARGET ${target} POST_BUILD
+                       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${NATIVE_X_RENDERER_FSR4_LIBRARY}"
+                               "$<TARGET_FILE_DIR:${target}>/amd_fidelityfx_upscaler_vk.so"
+                       COMMENT "Copying amd_fidelityfx_upscaler_vk.so (FSR 4) for ${target}")
   endif()
 endfunction()

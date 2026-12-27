@@ -247,6 +247,100 @@ bool DeviceFaultSupported(uint32_t chosen_vendor, uint32_t chosen_device) {
   return supported;
 }
 
+#ifndef _WIN32
+// VK_EXT_shader_float8, newer than the SDK's Vulkan headers.
+constexpr const char* kShaderFloat8Extension = "VK_EXT_shader_float8";
+struct ShaderFloat8Features {
+  VkStructureType sType = VkStructureType(1000567000);
+  void* pNext = nullptr;
+  VkBool32 shaderFloat8 = VK_FALSE;
+  VkBool32 shaderFloat8CooperativeMatrix = VK_FALSE;
+};
+
+// D-next-29: what FSR 4's shaders need of the device and DiligentCore does not enable itself, as the GPU has it: 8-bit
+// float matrices for its network on RDNA 4, integer dot products for the one of the other GPUs.
+struct Fsr4Features {
+  VkPhysicalDeviceVulkanMemoryModelFeatures memory_model{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+  VkPhysicalDeviceVariablePointersFeatures pointers{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES};
+  VkPhysicalDeviceSubgroupSizeControlFeatures subgroups{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES};
+  VkPhysicalDeviceShaderIntegerDotProductFeatures dot_product{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES};
+  VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix{
+      VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+  ShaderFloat8Features float8;
+  bool matrices = false;  // the last two and their extensions
+
+  // Joined in this order, `next` after them.
+  void* Chain(void* next) {
+    memory_model.pNext = &pointers;
+    pointers.pNext = &subgroups;
+    subgroups.pNext = &dot_product;
+    dot_product.pNext = matrices ? static_cast<void*>(&matrix) : next;
+    matrix.pNext = &float8;
+    float8.pNext = next;
+    return &memory_model;
+  }
+};
+
+// Asked through the loader as DeviceFaultSupported does. False without a Vulkan 1.3 GPU.
+bool QueryFsr4Features(uint32_t chosen_vendor, uint32_t chosen_device, Fsr4Features& f) {
+  void* loader = OpenVulkanLoader();
+  if (!loader) return false;
+  auto get = [&](const char* name) { return VulkanProc(loader, name); };
+  auto create_instance = reinterpret_cast<PFN_vkCreateInstance>(get("vkCreateInstance"));
+  auto destroy_instance = reinterpret_cast<PFN_vkDestroyInstance>(get("vkDestroyInstance"));
+  auto enumerate_devices = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(get("vkEnumeratePhysicalDevices"));
+  auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(get("vkGetPhysicalDeviceProperties"));
+  auto features2 = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(get("vkGetPhysicalDeviceFeatures2"));
+  auto extensions =
+      reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(get("vkEnumerateDeviceExtensionProperties"));
+  if (!create_instance || !destroy_instance || !enumerate_devices || !properties || !features2 || !extensions) {
+    return false;
+  }
+  VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  application.apiVersion = VK_API_VERSION_1_3;
+  VkInstanceCreateInfo info{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  info.pApplicationInfo = &application;
+  VkInstance instance = VK_NULL_HANDLE;
+  if (create_instance(&info, nullptr, &instance) != VK_SUCCESS) return false;
+  uint32_t count = 0;
+  enumerate_devices(instance, &count, nullptr);
+  std::vector<VkPhysicalDevice> devices(count);
+  if (count) enumerate_devices(instance, &count, devices.data());
+  bool found = false;
+  for (VkPhysicalDevice device : devices) {
+    VkPhysicalDeviceProperties p{};
+    properties(device, &p);
+    if (chosen_vendor) {
+      if (p.vendorID != chosen_vendor || p.deviceID != chosen_device) continue;
+    } else if (p.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && devices.size() > 1) {
+      continue;
+    }
+    if (p.apiVersion < VK_API_VERSION_1_3) continue;
+    uint32_t extension_count = 0;
+    extensions(device, nullptr, &extension_count, nullptr);
+    std::vector<VkExtensionProperties> list(extension_count);
+    if (extension_count) extensions(device, nullptr, &extension_count, list.data());
+    bool matrix = false, float8 = false;
+    for (const VkExtensionProperties& e : list) {
+      matrix |= std::strcmp(e.extensionName, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) == 0;
+      float8 |= std::strcmp(e.extensionName, kShaderFloat8Extension) == 0;
+    }
+    f.matrices = matrix && float8;
+    VkPhysicalDeviceFeatures2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, f.Chain(nullptr)};
+    features2(device, &all);
+    f.matrix.cooperativeMatrixRobustBufferAccess = VK_FALSE;
+    f.matrices = f.matrices && f.matrix.cooperativeMatrix && f.float8.shaderFloat8;
+    found = true;
+    break;
+  }
+  destroy_instance(instance, nullptr);
+  return found;
+}
+#endif
+
 // D181: the machine, for a player's log to answer what it ran on: the processor and memory (machine.h), the GPU's
 // driver and memory heaps, and the device limits and formats that a decision assumes (a single 512 MB storage buffer,
 // the dynamic uniform buffers and sampled images a draw binds, sparse residency for the SDK's own shared memory, 16-bit
@@ -470,7 +564,22 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
       extension_features = &fault_features;
     }
   }
-  if (!device_extensions.empty()) {
+#ifndef _WIN32
+  // D-next-29: FSR 4's.
+  Fsr4Features fsr4;
+  if (half_precision && QueryFsr4Features(chosen_vendor, chosen_device, fsr4)) {
+    create_info.Features.ShaderInt8 = DEVICE_FEATURE_STATE_OPTIONAL;
+    create_info.Features.ResourceBuffer16BitAccess = DEVICE_FEATURE_STATE_OPTIONAL;
+    create_info.Features.TextureUAVExtendedFormats = DEVICE_FEATURE_STATE_OPTIONAL;
+    create_info.Features.WaveOp = DEVICE_FEATURE_STATE_OPTIONAL;  // with it, the compute shaders' derivatives
+    if (fsr4.matrices) {
+      device_extensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+      device_extensions.push_back(kShaderFloat8Extension);
+    }
+    extension_features = fsr4.Chain(extension_features);
+  }
+#endif
+  if (!device_extensions.empty() || extension_features) {
     create_info.DeviceExtensionCount = uint32_t(device_extensions.size());
     create_info.ppDeviceExtensionNames = device_extensions.data();
     create_info.pDeviceExtensionFeatures = extension_features;

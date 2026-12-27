@@ -7706,3 +7706,29 @@ color are the same white, a flare is a flat patch.
 
 **Limits:** white itself comes out a little below (0.93). Not with the reduced targets of an upscaling mode. HDR output
 is another matter: this stays within the 8 bits the game's screen effects work in.
+
+## D-next-29 — AMD FSR 4 on Linux, behind the `fsr_*` modes (2026-12-27)
+
+**Symptom:** the `fsr_*` modes load AMD's Windows library (D116). On Linux they were not in the build, and SMAA is the
+only antialiasing: it leaves dotted what is thinner than a pixel (a lace sleeve, the stage's painted lines, cables).
+
+**Decision:** the same modes on Linux through `amd_fidelityfx_upscaler_vk.so`, from https://github.com/auz466/fsr4up-vk
+(MIT): an independent library that answers AMD's API with the FSR 4.1.2 shaders its build takes out of AMD's own
+Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor supports this one.
+- Not fetched nor built here: `NATIVE_X_RENDERER_FSR4_LIBRARY` names one, copied beside the executable. Asked at startup
+  whether it runs on the GPU; SMAA where it is missing or does not.
+- The jitter, the motion vectors and the place in the frame are D116's. The view's end brings the scene in floats
+  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native`, not with the modes that upscale.
+- The device enables what its shaders need, only with an `fsr_*` mode and as the GPU has it: 8-bit float cooperative
+  matrices (RDNA 4), integer dot products (the network for other GPUs), the Vulkan memory model, variable pointers,
+  subgroup size control, 8 and 16-bit types, extended storage image formats.
+
+**Results** (1920x1080, RX 9070 XT, Mesa 26.3.3, Las Vegas, all the effects on):
+- `fsr_native` against SMAA in still shots: the dotted lines are whole and the cables smooth. No trails seen on hair,
+  hands or dust in shots of a song playing, motion blur off.
+- About 0.45 ms of graphics card a frame more than SMAA in a still shot (its own pass, 0.47). In play it held 162 to
+  165 FPS at a limit of 165, with the lighter rays (D-next-27) at work in every frame instead of in most.
+- `fsr_quality` (from 1280x720) held 165 FPS.
+- The network for other GPUs (INT8, forced with `FSR4UP_INT8=i8`) looks right on this one too, at about 153 FPS.
+
+**Limits:** tried on this GPU alone. No frame generation.

@@ -20,6 +20,7 @@
 
 #include "aa.h"
 #include "ao.h"
+#include "fsr.h"
 #include "upscaler.h"
 #include "framegen.h"
 #include "overlay_motion.h"
@@ -3242,7 +3243,8 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
     REXLOG_ERROR("[native_x_renderer] renderer: {}", reason);
     return false;
   };
-  // FSR 3.1 picks 16-bit shaders where the GPU has them: the device enables them then (D116).
+  // FSR 3.1 picks 16-bit shaders where the GPU has them: the device enables them then (D116), and what FSR 4's need
+  // (D-next-29).
   bool fsr = GetSettings().antialiasing.Get().rfind("fsr", 0) == 0;
   if (!device->Create(native_window, fsr) || !g_blit.Initialize(device->device())) {
     return fall_back("no host device");
@@ -3396,7 +3398,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         g_upscaler.SetDlssModel(GetSettings().dlss_model.Get(), GetSettings().dlss_log.Get());
       }
       g_temporal = g_upscaler.Initialize(device->device(), width, height, entry.mode, entry.provider);
-      const char* provider = entry.provider == Provider::kFsr ? "FSR 3.1" : "DLSS";
+      const char* provider = entry.provider == Provider::kFsr ? Fsr::kName : "DLSS";
       // D164: the evaluation one frame late, with a DLSS mode that upscales and without frame generation only. DLAA
       // has no reduced targets: its color is the scene's own target, also its output, which the frame draws into after
       // the upscale point, so a late evaluation would read the frame's last image instead of the view.
@@ -3441,7 +3443,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
                                                    g_upscaler.input_height(), g_reduced_scale.x, g_reduced_scale.y,
                                                    width, height, provider)
                          : entry.provider == Provider::kFsr
-                             ? std::string("FSR 3.1 Native AA (AMD FSR 3.1 at the render resolution)")
+                             ? std::format("{} Native AA (AMD {} at the render resolution)", Fsr::kName, Fsr::kName)
                              : std::string("DLAA (NVIDIA DLSS at the render resolution)");
       REXLOG_INFO("[native_x_renderer] antialiasing: {}{}{}", what,
                   g_temporal ? (g_object_motion ? ", with the motion of objects that move on their own"

@@ -9,11 +9,19 @@
 #include <cmath>
 #include <string>
 
-#if NATIVE_X_RENDERER_FSR
+#if NATIVE_X_RENDERER_FSR || NATIVE_X_RENDERER_FSR4
+#define NXR_FSR 1
+#endif
+#if NXR_FSR && defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#elif NXR_FSR
+#include <dlfcn.h>
+
+#include <filesystem>
+#include <system_error>
 #endif
 // DiligentCore's Vulkan interfaces need the Vulkan types first.
 #include <vulkan/vulkan.h>
@@ -23,7 +31,10 @@
 #include "RenderDeviceVk.h"
 #include "TextureVk.h"
 
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
+#ifndef _WIN32
+#define __declspec(attribute)  // AMD's headers declare their functions for Windows; only their types are used here
+#endif
 #include "ffx_api.h"
 #include "ffx_upscale.h"
 #include "vk/ffx_api_vk.h"
@@ -33,7 +44,7 @@ namespace native_x_renderer {
 
 using namespace Diligent;
 
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
 namespace {
 
 // The loader's vkGetDeviceProcAddr. FidelityFX's Vulkan backend looks some functions up by their extension's name
@@ -62,9 +73,9 @@ void Message(uint32_t type, const wchar_t* message) {
   std::string text;
   for (const wchar_t* c = message; c && *c; ++c) text += *c < 128 ? char(*c) : '?';
   if (type == FFX_API_MESSAGE_TYPE_ERROR) {
-    REXLOG_ERROR("[native_x_renderer] FSR 3.1: {}", text);
+    REXLOG_ERROR("[native_x_renderer] {}: {}", Fsr::kName, text);
   } else {
-    REXLOG_WARN("[native_x_renderer] FSR 3.1: {}", text);
+    REXLOG_WARN("[native_x_renderer] {}: {}", Fsr::kName, text);
   }
 }
 
@@ -127,41 +138,72 @@ uint32_t Fsr::JitterPhases(uint32_t render_width, uint32_t output_width) {
 
 bool Fsr::Load(IRenderDevice* device) {
   device_ = device;
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
   if (module_) return true;
+#ifdef _WIN32
+  constexpr const char* kLibrary = "amd_fidelityfx_vk.dll";
   wchar_t path[MAX_PATH] = {};
   DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
   std::wstring folder(path, length);
   folder.resize(folder.find_last_of(L"\\/") + 1);
   HMODULE module = LoadLibraryW((folder + L"amd_fidelityfx_vk.dll").c_str());
-  if (!module) {
-    REXLOG_WARN("[native_x_renderer] FSR 3.1: amd_fidelityfx_vk.dll is not next to the game's executable");
-    return false;
-  }
   HMODULE vulkan = GetModuleHandleW(L"vulkan-1.dll");
   if (!vulkan) vulkan = LoadLibraryW(L"vulkan-1.dll");
-  g_get_device_proc_addr =
-      vulkan ? reinterpret_cast<PFN_vkGetDeviceProcAddr>(GetProcAddress(vulkan, "vkGetDeviceProcAddr")) : nullptr;
-  create_context_ = reinterpret_cast<void*>(GetProcAddress(module, "ffxCreateContext"));
-  destroy_context_ = reinterpret_cast<void*>(GetProcAddress(module, "ffxDestroyContext"));
-  dispatch_ = reinterpret_cast<void*>(GetProcAddress(module, "ffxDispatch"));
-  query_ = reinterpret_cast<void*>(GetProcAddress(module, "ffxQuery"));
-  if (!create_context_ || !destroy_context_ || !dispatch_ || !query_ || !g_get_device_proc_addr) {
-    REXLOG_WARN("[native_x_renderer] FSR 3.1: amd_fidelityfx_vk.dll or the Vulkan loader lacks an entry point");
-    FreeLibrary(module);
+  auto symbol = [](HMODULE from, const char* name) {
+    return from ? reinterpret_cast<void*>(GetProcAddress(from, name)) : nullptr;
+  };
+#else
+  constexpr const char* kLibrary = "amd_fidelityfx_upscaler_vk.so";
+  std::error_code error;
+  std::filesystem::path folder = std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+  void* module = dlopen((folder / kLibrary).c_str(), RTLD_NOW | RTLD_LOCAL);
+  void* vulkan = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+  auto symbol = [](void* from, const char* name) { return from ? dlsym(from, name) : nullptr; };
+#endif
+  if (!module) {
+    REXLOG_WARN("[native_x_renderer] {}: {} is not next to the game's executable, or does not load", kName, kLibrary);
     return false;
   }
+  g_get_device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(symbol(vulkan, "vkGetDeviceProcAddr"));
+  create_context_ = symbol(module, "ffxCreateContext");
+  destroy_context_ = symbol(module, "ffxDestroyContext");
+  dispatch_ = symbol(module, "ffxDispatch");
+  query_ = symbol(module, "ffxQuery");
+  if (!create_context_ || !destroy_context_ || !dispatch_ || !query_ || !g_get_device_proc_addr) {
+    REXLOG_WARN("[native_x_renderer] {}: {} or the Vulkan loader lacks an entry point", kName, kLibrary);
+    return false;
+  }
+#ifndef _WIN32
+  // D-next-29: FSR 4 runs on some GPUs only; asked now, so that SMAA takes its place where it does not.
+  RefCntAutoPtr<IRenderDeviceVk> device_vk(device_, IID_RenderDeviceVk);
+  if (!device_vk) return false;
+  struct {
+    VkDevice device;
+    VkPhysicalDevice physical_device;
+    PFN_vkGetDeviceProcAddr get_proc_addr;
+  } asked{device_vk->GetVkDevice(), device_vk->GetVkPhysicalDevice(), DeviceProcAddr};  // the API's VkDeviceContext
+  uint64_t count = 0;
+  ffxQueryDescGetVersions versions{};
+  versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+  versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+  versions.device = &asked;
+  versions.outputCount = &count;
+  if (reinterpret_cast<PfnFfxQuery>(query_)(nullptr, &versions.header) != FFX_API_RETURN_OK || !count) {
+    REXLOG_WARN("[native_x_renderer] {}: the graphics card or its driver cannot run it", kName);
+    return false;
+  }
+#endif
   module_ = module;
   return true;
 #else
-  REXLOG_INFO("[native_x_renderer] FSR 3.1: not in this build");
+  REXLOG_INFO("[native_x_renderer] {}: not in this build", kName);
   return false;
 #endif
 }
 
 bool Fsr::CreateContext(uint32_t render_width, uint32_t render_height, uint32_t output_width, uint32_t output_height,
                         uint32_t flags) {
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
   DestroyContext();
   RefCntAutoPtr<IRenderDeviceVk> device(device_, IID_RenderDeviceVk);
   if (!device) return false;
@@ -180,7 +222,7 @@ bool Fsr::CreateContext(uint32_t render_width, uint32_t render_height, uint32_t 
   ffxContext context = nullptr;
   ffxReturnCode_t result = reinterpret_cast<PfnFfxCreateContext>(create_context_)(&context, &desc.header, nullptr);
   if (result != FFX_API_RETURN_OK || !context) {
-    REXLOG_ERROR("[native_x_renderer] FSR 3.1: the context could not be created (FidelityFX error {})", result);
+    REXLOG_ERROR("[native_x_renderer] {}: the context could not be created (FidelityFX error {})", kName, result);
     return false;
   }
   context_ = context;
@@ -195,8 +237,8 @@ bool Fsr::CreateContext(uint32_t render_width, uint32_t render_height, uint32_t 
     ffxQueryGetProviderVersion version{};
     version.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
     reinterpret_cast<PfnFfxQuery>(query_)(&context_, &version.header);
-    REXLOG_INFO("[native_x_renderer] FSR 3.1: AMD's {} upscaler, {}x{} to {}x{}{}{}",
-                version.versionName ? version.versionName : "?", render_width, render_height, output_width,
+    REXLOG_INFO("[native_x_renderer] {}: AMD's {} upscaler, {}x{} to {}x{}{}{}",
+                kName, version.versionName ? version.versionName : "?", render_width, render_height, output_width,
                 output_height, (flags & FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE) ? ", HDR" : ", LDR",
                 (flags & FFX_UPSCALE_ENABLE_DEPTH_INVERTED) ? ", inverted depth" : "");
   }
@@ -212,7 +254,7 @@ bool Fsr::CreateContext(uint32_t render_width, uint32_t render_height, uint32_t 
 }
 
 void Fsr::DestroyContext() {
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
   if (!context_) return;
   // FSR's own textures may still be in use by frames in flight.
   device_->IdleGPU();
@@ -223,14 +265,14 @@ void Fsr::DestroyContext() {
 }
 
 bool Fsr::Dispatch(IDeviceContext* context, const Inputs& in) {
-#if NATIVE_X_RENDERER_FSR
+#if NXR_FSR
   if (!module_ || !in.color || !in.depth || !in.motion || !in.output) return false;
   const TextureDesc& color = in.color->GetDesc();
   const TextureDesc& output = in.output->GetDesc();
   if (SurfaceFormat(color.Format) == FFX_API_SURFACE_FORMAT_UNKNOWN ||
       SurfaceFormat(output.Format) == FFX_API_SURFACE_FORMAT_UNKNOWN) {
-    REXLOG_ERROR("[native_x_renderer] FSR 3.1: a format it does not take (color {}, output {})", int(color.Format),
-                 int(output.Format));
+    REXLOG_ERROR("[native_x_renderer] {}: a format it does not take (color {}, output {})", kName,
+                 int(color.Format), int(output.Format));
     return false;
   }
   // A float scene (before a game's post-processing) is HDR, without an exposure of its own; an 8- or 10-bit one is
@@ -288,7 +330,7 @@ bool Fsr::Dispatch(IDeviceContext* context, const Inputs& in) {
   ffxContext ffx = context_;
   ffxReturnCode_t result = reinterpret_cast<PfnFfxDispatch>(dispatch_)(&ffx, &dispatch.header);
   if (result != FFX_API_RETURN_OK) {
-    REXLOG_ERROR("[native_x_renderer] FSR 3.1: the upscale failed (FidelityFX error {})", result);
+    REXLOG_ERROR("[native_x_renderer] {}: the upscale failed (FidelityFX error {})", kName, result);
     return false;
   }
   return true;

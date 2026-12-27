@@ -5,6 +5,9 @@
 // 1.1.4, fetched when configuring and copied next to the game's executable, loaded at run time. FSR records its compute
 // passes into DiligentCore's command buffer; the inputs are put in the states it is told they are in, and it puts them
 // back in those states when it is done (the FidelityFX Vulkan backend's UnregisterResourcesVK).
+//
+// On Linux, FSR 4 through the same API (D-next-29): amd_fidelityfx_upscaler_vk.so, which fsr4up-vk builds from the
+// shaders in AMD's own library (FSR SDK 2.4.0).
 
 #pragma once
 
@@ -19,6 +22,13 @@ namespace native_x_renderer {
 
 class Fsr {
  public:
+  // The version, by the library there is: AMD's own on Windows, on Linux FSR 4 (D-next-29).
+#ifdef _WIN32
+  static constexpr const char* kName = "FSR 3.1";
+#else
+  static constexpr const char* kName = "FSR 4";
+#endif
+
   ~Fsr();
 
   // Loads AMD's library from the executable's folder. False (logged) when it is missing or not in this build.
@@ -51,7 +61,7 @@ class Fsr {
   void DestroyContext();
 
   Diligent::IRenderDevice* device_ = nullptr;
-  void* module_ = nullptr;  // amd_fidelityfx_vk.dll (never unloaded)
+  void* module_ = nullptr;  // AMD's library (never unloaded)
   void* create_context_ = nullptr;
   void* destroy_context_ = nullptr;
   void* dispatch_ = nullptr;
