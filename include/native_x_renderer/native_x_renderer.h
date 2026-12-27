@@ -333,6 +333,8 @@ bool BouncedLightReady();
 bool RayShadowsReady();
 // Whether the dust (native_x_renderer_dust, D-next-22) can be turned off and on now: the game started with it.
 bool DustReady();
+// The same for the smoke in the light beams (native_x_renderer_smoke, D-next-23).
+bool SmokeReady();
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,

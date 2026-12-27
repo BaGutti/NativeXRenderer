@@ -40,6 +40,7 @@ bool ReflectionsReady();
 bool BouncedLightReady();
 bool RayShadowsReady();
 bool DustReady();
+bool SmokeReady();
 void SetGameAspectBox(bool on);
 // See native_x_renderer::BeginView and native_x_renderer::EndViewGeometry.
 void BeginView(const float* scene_view_projection);

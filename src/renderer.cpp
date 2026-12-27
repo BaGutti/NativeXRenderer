@@ -124,7 +124,8 @@ bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-12
 Dust g_dust;               // D-next-22
-WorldVote g_dust_world;
+Smoke g_smoke;             // D-next-23
+WorldVote g_air_world;     // for both
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
 float g_bounce = 0.0f;          // the bounced light's (D-next-16)
 float g_ray_shadows = 0.0f;     // the ray traced shadows' (D-next-17)
@@ -463,7 +464,7 @@ class PassTimer {
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
     kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
-    kReflectionsFilter, kDust
+    kReflectionsFilter, kDust, kSmoke
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -512,7 +513,7 @@ class PassTimer {
                                          "ambient occlusion", "ray tracing positions",
                                          "ray tracing structures", "ray tracing debug view", "reflections",
                                          "ray tracing seen places", "ray traced shadows", "bounced light",
-                                         "reflections' materials", "reflections' filter", "dust"};
+                                         "reflections' materials", "reflections' filter", "dust", "smoke"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1238,7 +1239,9 @@ void ExecuteDraw(const Command& c) {
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
   g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active() || g_dust.active()) && g_auto_views);
-  g_draw->SetWorldVote(g_dust.active() && GetSettings().dust.Get() > 0.0 && !g_view_ended ? &g_dust_world : nullptr);
+  const bool air = (g_dust.active() && GetSettings().dust.Get() > 0.0) ||
+                   (g_smoke.active() && GetSettings().smoke.Get() > 0.0);
+  g_draw->SetWorldVote(air && !g_view_ended ? &g_air_world : nullptr);
   const bool rays = g_ao_rays || g_reflections > 0.0f || g_bounce > 0.0f || g_ray_shadows > 0.0f ||
                     g_ray_tracing.debug();
   g_draw->SetRayTracing(rays && !g_view_ended ? &g_ray_tracing : nullptr);
@@ -2178,28 +2181,53 @@ void ApplyReflections() {
   g_draw->TargetsChanged();
 }
 
-// D-next-22: the dust, over the finished view and its reflections. The second frame of a view over two (D159) shows the
-// first's.
-void ApplyDust() {
-  const float strength = float(std::clamp(GetSettings().dust.Get(), 0.0, 3.0));
-  const WorldVote::Matrix world = g_dust_world.Result();
-  g_dust_world.Clear();
-  HostTarget* color = g_scene_color;
-  HostTarget* depth = g_scene_depth;
+// What the air's effects need of the view's end; false: nothing to draw on, or no camera. The second frame of a view
+// over two (D159) shows the first's.
+struct AirView {
   AmbientOcclusion::Camera camera;
-  float z_min = 0.0f, z_max = 1.0f;
-  if (strength <= 0.0f || world == WorldVote::Matrix{} || g_pair_continues || g_ray_tracing.debug() || !color ||
-      !depth || !color->view || !color->srv || !depth->srv || color->samples != 1 || depth->samples != 1 ||
+  float z_min = 0.0f, z_max = 1.0f, seconds = 0.0f;
+  WorldVote::Matrix world{};
+};
+bool AirViewReady(AirView& view) {
+  const HostTarget* color = g_scene_color;
+  const HostTarget* depth = g_scene_depth;
+  view.world = g_air_world.Result();
+  if (view.world == WorldVote::Matrix{} || g_pair_continues || g_ray_tracing.debug() || !color || !depth ||
+      !color->view || !color->srv || !depth->srv || color->samples != 1 || depth->samples != 1 ||
       color->width != depth->width || color->height != depth->height || !g_draw ||
-      !AmbientOcclusionCamera(camera, z_min, z_max)) {
-    return;
+      !AmbientOcclusionCamera(view.camera, view.z_min, view.z_max)) {
+    return false;
   }
   static const auto start = std::chrono::steady_clock::now();
-  const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+  view.seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+  return true;
+}
+
+// D-next-23: the smoke, in the light over the view's surfaces, before anything else is added to them.
+void ApplySmoke() {
+  const float strength = float(std::clamp(GetSettings().smoke.Get(), 0.0, 1.5));
+  AirView air;
+  if (strength <= 0.0f || !g_ao_surfaces_copied || !AirViewReady(air)) return;
+  auto surfaces = g_ambient_occlusion.TargetsFor(g_scene_color->width, g_scene_color->height);
+  if (!surfaces) return;
+  PassScope pass(PassTimer::kSmoke);
+  Record([surfaces, view = g_scene_color->view, color_srv = g_scene_color->srv, srv = g_scene_depth->srv, air,
+          strength](IDeviceContext* context) {
+    g_smoke.Draw(context, view, color_srv, srv, *surfaces, air.camera, air.z_min, air.z_max, air.world, strength,
+                 air.seconds);
+  });
+  g_draw->TargetsChanged();
+}
+
+// D-next-22: the dust, over the finished view and its reflections.
+void ApplyDust() {
+  const float strength = float(std::clamp(GetSettings().dust.Get(), 0.0, 3.0));
+  AirView air;
+  if (strength <= 0.0f || !AirViewReady(air)) return;
   PassScope pass(PassTimer::kDust);
-  Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world, strength,
-          seconds](IDeviceContext* context) {
-    g_dust.Draw(context, view, color_srv, srv, camera, z_min, z_max, world, strength, seconds);
+  Record([view = g_scene_color->view, color_srv = g_scene_color->srv, srv = g_scene_depth->srv, air,
+          strength](IDeviceContext* context) {
+    g_dust.Draw(context, view, color_srv, srv, air.camera, air.z_min, air.z_max, air.world, strength, air.seconds);
   });
   g_draw->TargetsChanged();
 }
@@ -2243,6 +2271,7 @@ void UpscaleScene() {
     uint32_t votes = 0, offers = 0;
     g_draw->TakeCameraVote(unused, votes, offers);  // its offers are not the next view's
   }
+  if (g_smoke.active()) ApplySmoke();
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
   if (g_ray_tracing.active()) {
@@ -2251,6 +2280,7 @@ void UpscaleScene() {
     ChooseRays();
   }
   if (g_dust.active()) ApplyDust();
+  g_air_world.Clear();
   g_ray_scene_whole = g_ray_scene_built = false;
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
@@ -3425,6 +3455,14 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         g_pair_views = profile.view_pause_outer_caller != 0;
       }
     }
+    if (GetSettings().smoke.Get() > 0.0) {
+      if (g_ao && g_ambient_occlusion.settings().spare_translucent) {
+        g_smoke.Initialize(device->device());
+      } else {
+        REXLOG_WARN("[native_x_renderer] smoke: it needs the ambient occlusion and its copy of the surfaces (D188): "
+                    "off");
+      }
+    }
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
     {
       float bias = float(GetSettings().texture_lod_bias.Get());
@@ -3723,6 +3761,8 @@ bool BouncedLightReady() { return g_ray_tracing.bounces(); }
 bool RayShadowsReady() { return g_ray_tracing.shades(); }
 
 bool DustReady() { return g_dust.active(); }
+
+bool SmokeReady() { return g_smoke.active(); }
 
 bool AoRaysReady() { return g_ao && g_ray_tracing.active() && g_ambient_occlusion.settings().rays > 0; }
 

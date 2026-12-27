@@ -7571,3 +7571,20 @@ main 3D view, at its end, before the game's post-processing blurs and glows them
 
 **Limits:** the game blurs by the depth of what is behind a mote, not by the mote's own. Temporal upscalers get no
 motion for them. The second frame of a view drawn over two (D159) adds none.
+
+## D-next-23 — Smoke in the light beams (2026-12-27, BaGutti)
+
+**Decision:** `smoke` (0, off, by default; the strength, 1 as measured, up to 1.5) gives the light in the air of the main
+3D view the thick and thin places of a smoke that rises through the venue. The beams of the game are smooth cones.
+- The light in the air is what the translucent draws added: the view's color less the ambient occlusion's copy of the
+  surfaces under them (D188), at the copy's size. So it needs the ambient occlusion with `ao_spare_translucent`; a game
+  whose beams test no depth needs `ao_spare_untested` too. A surface drawn after its light is left as it is.
+- The smoke is a noise in the world's space, in six places along each pixel's way to its surface, as the depth of the
+  beam is not known; larger shapes farther away. It takes from the light as much as it gives, 0 to 2 times.
+- Light as bright as a screen, a lamp or a flame is left alone.
+- Applied at the view's end before the ambient occlusion, the reflections and the dust.
+
+**Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock, Metallica's Forum, the copy at half size): 0.08 ms.
+
+**Limits:** a translucent draw that is not light, a sprite or a glass, gets it too. No light is added where the game has
+none.

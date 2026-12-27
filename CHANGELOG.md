@@ -47,6 +47,8 @@ that line.
   and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-20).
 - The reflections stay sharp near what they mirror (D-next-18).
 - `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-22); it needs no ray tracing.
+- `smoke` (off by default): smoke rises through the main 3D view's light beams (D-next-23); it needs the ambient
+  occlusion.
 
 ### Fixed
 
