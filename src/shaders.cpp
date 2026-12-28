@@ -337,7 +337,7 @@ std::vector<uint32_t> ShaderCache::HostModule(const rg::Shader::Translation& tra
     spirv::NamePositionally(spirv, kTexturesSet[stage], kSignaturePrefix[stage], kSignatureTextures[stage],
                             kSignatureSamplers[stage]);
   }
-  // D-next-28: a target in floats holds what a fixed-point one would not.
+  // D-next-31: a target in floats holds what a fixed-point one would not.
   if (clamp_colors_ && translation.GetShader().GetType() == rg::xenos::ShaderType::kPixel) {
     std::vector<uint32_t> clamped = spirv::ClampColorOutputs(spirv.data(), spirv.size());
     if (!clamped.empty()) spirv = std::move(clamped);
@@ -406,7 +406,7 @@ void ShaderCache::MakeMotionShader(const Job& job) {
   finish(kReady);
 }
 
-// On a worker thread: a finished vertex translation as the compute shader that keeps its positions (D-next-12).
+// On a worker thread: a finished vertex translation as the compute shader that keeps its positions (D-next-15).
 void ShaderCache::MakePositionShader(const Job& job) {
   const rg::Shader::Translation* translation = job.translation;
   auto finish = [&](uint32_t state) { job.host->state.store(state, std::memory_order_release); };

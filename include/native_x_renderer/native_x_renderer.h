@@ -263,7 +263,7 @@ struct Profile {
   };
   const TexelOffsetConstants* texel_offset_constants = nullptr;
   uint32_t texel_offset_constant_count = 0;
-  // The game's own specular maps, for the reflections by rays (native_x_renderer_reflections, D-next-15): how much each
+  // The game's own specular maps, for the reflections by rays (native_x_renderer_reflections, D-next-18): how much each
   // point of a material shines. Only for the draws whose pixel shader samples both `texture` and `marker`, with the
   // coordinates in x and y of `interpolator`, multiplied by the pixel shader's float constant `color`. texture 0: none.
   struct SpecularMap {
@@ -322,28 +322,28 @@ int RunToolMode(const Profile& profile, const std::filesystem::path& game_data_r
 // EDRAM tiles).
 bool Renders();
 
-// Whether the ambient occlusion's rays (native_x_renderer_ao_rays, D-next-13) can be turned off and on now: the game
+// Whether the ambient occlusion's rays (native_x_renderer_ao_rays, D-next-16) can be turned off and on now: the game
 // started with them, on a graphics card that has them.
 bool AmbientOcclusionRaysReady();
-// The same for the floor's reflections (native_x_renderer_reflections, D-next-14).
+// The same for the floor's reflections (native_x_renderer_reflections, D-next-17).
 bool ReflectionsReady();
-// The same for the light that bounces (native_x_renderer_bounced_light, D-next-16): ready with the reflections.
+// The same for the light that bounces (native_x_renderer_bounced_light, D-next-19): ready with the reflections.
 bool BouncedLightReady();
-// The same for the ray traced shadows (native_x_renderer_ray_shadows, D-next-17).
+// The same for the ray traced shadows (native_x_renderer_ray_shadows, D-next-20).
 bool RayShadowsReady();
-// Whether the dust (native_x_renderer_dust, D-next-22) can be turned off and on now: the game started with it.
+// Whether the dust (native_x_renderer_dust, D-next-25) can be turned off and on now: the game started with it.
 bool DustReady();
-// The same for the smoke in the light beams (native_x_renderer_smoke, D-next-23).
+// The same for the smoke in the light beams (native_x_renderer_smoke, D-next-26).
 bool SmokeReady();
-// The same for the depth of field (native_x_renderer_depth_of_field, D-next-24).
+// The same for the depth of field (native_x_renderer_depth_of_field, D-next-27).
 bool DepthOfFieldReady();
-// The same for the bloom (native_x_renderer_bloom, D-next-26).
+// The same for the bloom (native_x_renderer_bloom, D-next-29).
 bool BloomReady();
-// The same for the highlights (native_x_renderer_highlights, D-next-28).
+// The same for the highlights (native_x_renderer_highlights, D-next-31).
 bool HighlightsReady();
 
 // The frames a second the game wants to keep (its limit, the display's rate; 0: none told). While the graphics card
-// cannot, the ray tracing sends fewer rays (native_x_renderer_lighter_rays, D-next-27). Any thread, at any time.
+// cannot, the ray tracing sends fewer rays (native_x_renderer_lighter_rays, D-next-30). Any thread, at any time.
 void SetTargetFrameRate(double frames_per_second);
 
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
@@ -370,13 +370,13 @@ void BeginView(const float* scene_view_projection);
 void EndViewGeometry();
 
 // The game's depth of field, from its hook, once the finished scene is copied and before a screen effect reads that
-// copy (D-next-24): sharp from `near_end` to `far_begin`, all blurred at `near_begin` and at `far_end`, in the game's units
+// copy (D-next-27): sharp from `near_end` to `far_begin`, all blurred at `near_begin` and at `far_end`, in the game's units
 // of distance from the camera; `strength` 0 to 1. True: the copy is blurred by NativeXRenderer
 // (native_x_renderer_depth_of_field), so the game must not mix in its own blur in this frame.
 bool BlurBackground(float near_begin, float near_end, float far_begin, float far_end, float strength);
 
 // The game's bloom is ready, from its hook: the last picture it resolved is the one its composite adds to the scene, which
-// gets it spread further and smoother (native_x_renderer_bloom, D-next-26).
+// gets it spread further and smoother (native_x_renderer_bloom, D-next-29).
 void SpreadBloom();
 
 // The camera cut to another shot: the next application of DLSS or FSR 3.1 (and frame generation's next frame) starts

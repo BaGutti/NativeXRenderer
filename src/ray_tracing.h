@@ -1,4 +1,4 @@
-// NativeXRenderer - the main 3D view's scene in a ray tracing acceleration structure (internal, D-next-12).
+// NativeXRenderer - the main 3D view's scene in a ray tracing acceleration structure (internal, D-next-15).
 //
 // A game's draws give no scene: only vertex shaders, their constants and guest memory. Each draw's own translated
 // vertex shader is run again as a compute shader (spirv::MakePositionComputeShader), whatever it does (bones, morphs),
@@ -6,7 +6,7 @@
 // go into one bottom level structure, built again for every view, so nothing has to be recognized from one frame to
 // the next. The space is the view's: the camera at the origin, x right, y up, z the view's depth (clip w).
 //
-// The ambient occlusion can shoot its rays through it (ao.h, D-next-13). The debug view shows whether the scene is
+// The ambient occlusion can shoot its rays through it (ao.h, D-next-16). The debug view shows whether the scene is
 // whole: a ray per pixel compared with the game's depth.
 
 #pragma once
@@ -46,8 +46,8 @@ class RayTracing {
   enum class Debug { kOff, kDistance, kNormals, kMatch, kReflections, kBounce, kShadows };
   using Matrix = WorldVote::Matrix;
   static Debug ParseDebug(std::string_view name);
-  // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-13) or
-  // the reflections (D-next-14).
+  // Whether the settings ask for a scene: a debug view, the ambient occlusion's rays (D-next-16) or
+  // the reflections (D-next-17).
   static bool Wanted();
 
   // A vertex shader's compute pipeline, compiled by DiligentCore's threads.
@@ -57,7 +57,7 @@ class RayTracing {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> float_constants;
     bool ready = false, failed = false;
   };
-  // A draw's specular map, to draw how much each pixel shines (D-next-15).
+  // A draw's specular map, to draw how much each pixel shines (D-next-18).
   struct GlossPipeline {
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
@@ -77,7 +77,7 @@ class RayTracing {
     Diligent::IBuffer* index_buffer = nullptr;  // null: not indexed
     uint64_t index_offset = 0;
     bool index_16bit = false, strip = false, restart = false;
-    bool shiny = false;  // its pixel shader samples a cube texture: a material the game gives reflections (D-next-15)
+    bool shiny = false;  // its pixel shader samples a cube texture: a material the game gives reflections (D-next-18)
     Gloss gloss;
     uint32_t vertex_count = 0;
     float view_scale[2] = {};  // view x and y from clip x and y: the tangents of the projection's half fields of view,
@@ -107,7 +107,7 @@ class RayTracing {
   void Add(Draw draw, const void* floats, const void* system, const void* bool_loop, const void* fetch);
   void Skipped(Skip why) { ++skipped_[why]; }
   void Clear();
-  // A draw's own space to view space (D-next-14).
+  // A draw's own space to view space (D-next-17).
   void VoteWorld(const Matrix& view) { world_vote_.Add(view); }
   // The view's draws, `camera` its projection. `keep`: the view goes on, and is taken again with them.
   std::shared_ptr<const View> Take(const AmbientOcclusion::Camera& camera, bool keep = false);
@@ -120,13 +120,13 @@ class RayTracing {
   void DrawDebug(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
                  const AmbientOcclusion::Camera& camera, float z_min, float z_max);
 
-  // D-next-14: the floor's reflections of the view, added to `color` (whose own texture `color_srv` is). `world`:
+  // D-next-17: the floor's reflections of the view, added to `color` (whose own texture `color_srv` is). `world`:
   // View::world.
   bool InitializeReflections();
   bool reflects() const { return reflect_.srb != nullptr; }
-  // D-next-16: and the light that bounces, `bounce` its strength; both from the view's color as the game drew it.
+  // D-next-19: and the light that bounces, `bounce` its strength; both from the view's color as the game drew it.
   bool bounces() const { return bounce_.srb != nullptr; }
-  // D-next-17: and the shadows of the lights over the stage, `shadows` their strength, which darken it.
+  // D-next-20: and the shadows of the lights over the stage, `shadows` their strength, which darken it.
   bool shades() const { return shadow_.srb != nullptr; }
   // For the GPU times by pass (native_x_renderer_gpu_passes): called on the recording thread where a part of
   // DrawReflections starts.
@@ -185,7 +185,7 @@ class RayTracing {
 
   // The recording thread.
   Pass expand_;
-  Pass near_;  // D-next-19
+  Pass near_;  // D-next-22
   std::map<Diligent::IBuffer*, Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> expand_srbs_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> expand_constants_, near_constants_, no_indices_;
   uint32_t capacity_ = 0, built_triangles_ = 0;
@@ -202,8 +202,8 @@ class RayTracing {
   std::array<std::atomic<uint64_t>, kCounters> pixels_{};
   Diligent::RefCntAutoPtr<Diligent::ITexture> result_;
   std::map<std::pair<Diligent::TEXTURE_FORMAT, Blend>, Pass> composite_;
-  Pass reflect_, reflect_keep_, reflect_fill_, reflect_blur_;  // D-next-14
-  Pass normals_;                                // D-next-15
+  Pass reflect_, reflect_keep_, reflect_fill_, reflect_blur_;  // D-next-17
+  Pass normals_;                                // D-next-18
   Diligent::RefCntAutoPtr<Diligent::IBuffer> marks_, corners_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> reflect_constants_, seen_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> gloss_constants_;
@@ -211,14 +211,14 @@ class RayTracing {
   std::array<float, 4> gloss_depth_unpack_{};
   std::shared_ptr<const View> built_view_;
   uint32_t reflect_views_ = 0;
-  Pass bounce_, bounce_blur_, bounce_apply_;  // D-next-16
+  Pass bounce_, bounce_blur_, bounce_apply_;  // D-next-19
   // The views' light and their surfaces, this one's at bounce_turn_ and the last one's; the filter's; the view's size.
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> bounce_history_, bounce_surface_, bounce_work_;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 1> bounce_light_;
   std::array<float, 12> last_world_{};  // the last view's, for what is averaged over several
   std::array<float, 4> last_ray_{};
   uint32_t bounce_view_ = 0, bounce_turn_ = 0, bounce_scale_ = 2;
-  Pass shadow_;  // D-next-17, its textures as the bounced light's
+  Pass shadow_;  // D-next-20, its textures as the bounced light's
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> shadow_history_, shadow_surface_, shadow_work_;
   Diligent::RefCntAutoPtr<Diligent::ITexture> shadow_view_;
   uint32_t shadow_last_ = 0, shadow_turn_ = 0, shadow_scale_ = 2;

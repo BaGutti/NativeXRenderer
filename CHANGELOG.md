@@ -35,44 +35,44 @@ that line.
 
 ### Added
 
-- **Linux** (D-next-9), with the SDK's SDL window on X11 or Wayland. Nothing changes for a game on Windows. DLSS and FSR
+- **Linux** (D-next-12), with the SDK's SDL window on X11 or Wayland. Nothing changes for a game on Windows. DLSS and FSR
   3.1 are not built there. The first three changes are Parker Rowe's.
 - `ray_tracing_debug` (experimental, off by default): the main view's scene rebuilt for ray tracing, seen in place of
-  the view (D-next-12).
-- `ao_rays` (experimental, off by default): the ambient occlusion with rays through that scene too (D-next-13).
-- `reflections` (experimental, off by default): the 3D view's floor reflects the scene, by rays too (D-next-14), and so
-  do shiny clothes, metal and instruments (D-next-15; `Profile::specular_map`).
-- `bounced_light` (experimental, off by default): lit surfaces light the ones beside them, by the same rays (D-next-16).
-- `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-17). They
-  and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-20).
-- The reflections stay sharp near what they mirror (D-next-18).
-- `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-22); it needs no ray tracing.
-- `smoke` (off by default): smoke rises through the main 3D view's light beams (D-next-23); it needs the ambient
+  the view (D-next-15).
+- `ao_rays` (experimental, off by default): the ambient occlusion with rays through that scene too (D-next-16).
+- `reflections` (experimental, off by default): the 3D view's floor reflects the scene, by rays too (D-next-17), and so
+  do shiny clothes, metal and instruments (D-next-18; `Profile::specular_map`).
+- `bounced_light` (experimental, off by default): lit surfaces light the ones beside them, by the same rays (D-next-19).
+- `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-20). They
+  and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-23).
+- The reflections stay sharp near what they mirror (D-next-21).
+- `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-25); it needs no ray tracing.
+- `smoke` (off by default): smoke rises through the main 3D view's light beams (D-next-26); it needs the ambient
   occlusion.
 - `depth_of_field` (0, the game's own, by default) and `BlurBackground`: the depth of field at the output's resolution,
-  with discs as a lens makes (D-next-24).
+  with discs as a lens makes (D-next-27).
 - `bloom` (0, the game's own, by default) and `SpreadBloom`: part of the game's bloom spread farther and smoother, as
-  through a lens (D-next-26).
+  through a lens (D-next-29).
 - On Linux, AMD FSR 4 behind `antialiasing`'s `fsr_*` modes (native antialiasing and upscaling), with the library that
   fsr4up-vk builds beside the game (`NATIVE_X_RENDERER_FSR4_LIBRARY`); SMAA without it or on a GPU that cannot run it
-  (D-next-29).
-- `highlights` with the upscaling modes too: the 3D view's reduced target in floats (D-next-30).
-- FSR no longer stops the renderer's thread in the middle of each frame (D-next-31).
-- Lamps shine as much with the upscaling modes as without them (D-next-32).
+  (D-next-32).
+- `highlights` with the upscaling modes too: the 3D view's reduced target in floats (D-next-33).
+- FSR no longer stops the renderer's thread in the middle of each frame (D-next-34).
+- Lamps shine as much with the upscaling modes as without them (D-next-35).
 - `highlights` (off by default): the main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter
-  than white keeps its shape and its color, brought back below white at the view's end (D-next-28). Not with an
+  than white keeps its shape and its color, brought back below white at the view's end (D-next-31). Not with an
   upscaling mode yet.
 - `lighter_rays` (on by default) and `SetTargetFrameRate`: the ray tracing sends fewer rays while the graphics card
-  cannot keep the game's frame rate; the bounced light and the shadows cost less for the same image (D-next-27).
+  cannot keep the game's frame rate; the bounced light and the shadows cost less for the same image (D-next-30).
 - `ray_quality` (ultra by default): how many rays the ray tracing sends, in four levels; `lighter_rays` now goes down
-  through them, below high only while frames come late for a while (D-next-33).
+  through them, below high only while frames come late for a while (D-next-36).
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn
-  and kept within `hd_textures_memory` (D-next-25).
+  and kept within `hd_textures_memory` (D-next-28).
 
 ### Fixed
 
-- On Linux: a fullscreen game drew at the size its window had before its first frame (D-next-10), and could crash as it
-  closed (D-next-11).
+- On Linux: a fullscreen game drew at the size its window had before its first frame (D-next-13), and could crash as it
+  closed (D-next-14).
 
 ## 0.12.1 (2026-12-08)
 

@@ -129,7 +129,7 @@ class GuestTextures final : public rex::gpu::TextureCache {
   Stats stats_;
   // Images that replace guest textures by their base level's hash: D176's folder and D177's choices of the game.
   std::unique_ptr<TextureReplacements> replacements_;
-  HdTextures hd_textures_;  // D-next-25
+  HdTextures hd_textures_;  // D-next-28
 };
 
 }  // namespace native_x_renderer

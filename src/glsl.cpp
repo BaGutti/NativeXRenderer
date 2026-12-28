@@ -41,7 +41,7 @@ std::vector<uint32_t> CompileGlsl(GlslStage stage, std::string_view source, cons
   }
   std::vector<uint32_t> spirv;
   glslang::GlslangToSpv(*program.getIntermediate(language), spirv);
-  // D-next-12: the SDK's glslang is older than the final extension and asks for RayQueryProvisionalKHR, which drivers
+  // D-next-15: the SDK's glslang is older than the final extension and asks for RayQueryProvisionalKHR, which drivers
   // do not know (Mesa's crashes creating the pipeline); the instructions are the final ones, whose capability is
   // RayQueryKHR. The capabilities come first in a module.
   constexpr uint32_t kOpCapability = 17, kRayQueryProvisional = 4471, kRayQuery = 4472;

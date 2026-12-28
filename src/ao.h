@@ -11,7 +11,7 @@
 // it, and the occlusion is a fraction of linear light. It fades out on bright pixels (lamps, screens, fire: light the
 // game drew there is not ambient light) and is 1 on the background (depth at the far plane).
 //
-// D-next-13: with Settings::rays and a scene (ray_tracing.h), step 2 also shoots rays through it.
+// D-next-16: with Settings::rays and a scene (ray_tracing.h), step 2 also shoots rays through it.
 //
 // The camera comes from a world-view-projection matrix (the first of the view's draws that has one, D124): its planes
 // from how its z row follows its w row, its fields of view from the lengths of its x and y rows against w's. A world's
@@ -40,7 +40,7 @@
 
 namespace native_x_renderer {
 
-// How many rays the passes that trace send (D-next-33), the most first. High: half the occlusion's and the
+// How many rays the passes that trace send (D-next-36), the most first. High: half the occlusion's and the
 // reflections'. Medium: and the bounced light and the shadows at half their size on both axes. Low: a quarter of both
 // rays too.
 enum class RayQuality : uint8_t { kUltra, kHigh, kMedium, kLow };
@@ -60,7 +60,7 @@ class AmbientOcclusion {
     float near_plane = 0.0f, far_plane = 0.0f;
     bool reversed = false;  // depth 1 at the near plane
     // The matrix's space to view space (x right, y up, z the depth), rotation and translation in rows; for the
-    // reflections (D-next-14).
+    // reflections (D-next-17).
     std::array<float, 12> view{};
   };
   // From a perspective world-view-projection in column form (clip = m x position, m[row * 4 + column]). False when
@@ -95,7 +95,7 @@ class AmbientOcclusion {
     // applied again only where the depth changed since (ApplyMode::kAfterCopy), or not at all when nothing solid was
     // drawn since.
     bool at_copy = false;
-    // With a scene given to Apply, the occlusion from this many rays a pixel through it too (D-next-13), the
+    // With a scene given to Apply, the occlusion from this many rays a pixel through it too (D-next-16), the
     // darker of theirs and the slices' over the view's depth. 0: never.
     int rays = 0;
   };
@@ -165,8 +165,8 @@ class AmbientOcclusion {
   Settings settings_;
   bool active_ = false;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
-  Pass rays_fewer_, rays_fewest_;  // half of them (D-next-27), a quarter (D-next-33)
-  Pass rays_;  // D-next-13, null when not asked for
+  Pass rays_fewer_, rays_fewest_;  // half of them (D-next-30), a quarter (D-next-36)
+  Pass rays_;  // D-next-16, null when not asked for
   Pass prefilter_, main_, denoise_, denoise_final_, surfaces_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;  // by the color's format; only the record stage uses it
   std::shared_ptr<const Targets> targets_;

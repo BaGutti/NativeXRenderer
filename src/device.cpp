@@ -257,7 +257,7 @@ struct ShaderFloat8Features {
   VkBool32 shaderFloat8CooperativeMatrix = VK_FALSE;
 };
 
-// D-next-29: what FSR 4's shaders need of the device and DiligentCore does not enable itself, as the GPU has it: 8-bit
+// D-next-32: what FSR 4's shaders need of the device and DiligentCore does not enable itself, as the GPU has it: 8-bit
 // float matrices for its network on RDNA 4, integer dot products for the one of the other GPUs.
 struct Fsr4Features {
   VkPhysicalDeviceVulkanMemoryModelFeatures memory_model{
@@ -439,7 +439,7 @@ bool WindowPixelSize(void* window, uint32_t& width, uint32_t& height) {
 #endif
 }
 
-// D-next-10: that size as the renderer starts. On Linux a window opened fullscreen (the SDK's property) has its display's: a
+// D-next-13: that size as the renderer starts. On Linux a window opened fullscreen (the SDK's property) has its display's: a
 // Wayland compositor places it as any other until its first frame is shown (a 942x1008 tile on Hyprland), and the render
 // scale (D37) is chosen before that, once.
 bool FirstWindowPixelSize(void* window, uint32_t& width, uint32_t& height) {
@@ -520,7 +520,7 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
   // (a level, a new effect), and the game's own threads need the CPU.
   create_info.Features.AsyncShaderCompilation = DEVICE_FEATURE_STATE_OPTIONAL;
   if (half_precision) create_info.Features.ShaderFloat16 = DEVICE_FEATURE_STATE_OPTIONAL;
-  // D-next-12: only when asked for, so that nothing changes in the device without it.
+  // D-next-15: only when asked for, so that nothing changes in the device without it.
   if (RayTracing::Wanted()) {
     create_info.Features.RayTracing = DEVICE_FEATURE_STATE_OPTIONAL;
   }
@@ -565,7 +565,7 @@ bool Device::Create(void* native_window, bool half_precision, uint32_t compile_t
     }
   }
 #ifndef _WIN32
-  // D-next-29: FSR 4's.
+  // D-next-32: FSR 4's.
   Fsr4Features fsr4;
   if (half_precision && QueryFsr4Features(chosen_vendor, chosen_device, fsr4)) {
     create_info.Features.ShaderInt8 = DEVICE_FEATURE_STATE_OPTIONAL;

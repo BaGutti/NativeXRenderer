@@ -75,7 +75,7 @@ class ShaderCache {
   static constexpr uint32_t kMotionPreviousLocation = 30, kMotionCurrentLocation = 31;
   Diligent::IShader* GetMotionShader(rex::gpu::SPIRVShader& shader, uint64_t modification, bool& pending);
 
-  // The same for the ray tracing's compute shader that keeps a vertex shader's positions (D-next-12,
+  // The same for the ray tracing's compute shader that keeps a vertex shader's positions (D-next-15,
   // spirv::MakePositionComputeShader).
   Diligent::IShader* GetPositionShader(rex::gpu::SPIRVShader& shader, uint64_t modification, bool& pending);
 
@@ -160,7 +160,7 @@ class ShaderCache {
   std::unordered_map<const rex::gpu::Shader::Translation*,
                      std::unordered_map<uint64_t, std::unique_ptr<HostShader>>>
       specialized_shaders_;
-  bool clamp_colors_ = false;  // D-next-28, read at Initialize
+  bool clamp_colors_ = false;  // D-next-31, read at Initialize
   bool specialize_ = false;
   size_t specialized_count_ = 0;
 

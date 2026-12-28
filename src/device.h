@@ -26,7 +26,7 @@ class Device {
  public:
   // Creates the Vulkan device and a swap chain on the window (HWND on Windows). Logs and returns false
   // on failure. `half_precision`: the device's 16-bit float shaders enabled where the GPU has them, for AMD's FSR
-  // 3.1, which picks its 16-bit shaders by what the GPU supports (D116), and on Linux what FSR 4 needs (D-next-29).
+  // 3.1, which picks its 16-bit shaders by what the GPU supports (D116), and on Linux what FSR 4 needs (D-next-32).
   // Without a window, no swap chain: the pipeline preparation tool (D129), with `compile_threads` for DiligentCore's
   // pipeline compilation (0: the game's).
   bool Create(void* native_window, bool half_precision = false, uint32_t compile_threads = 0);

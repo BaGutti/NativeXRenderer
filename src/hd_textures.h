@@ -1,4 +1,4 @@
-// NativeXRenderer - a game's textures from a pack of larger ones (D-next-25).
+// NativeXRenderer - a game's textures from a pack of larger ones (D-next-28).
 //
 // A pack is a folder of DDS files in BC7 with their mips, each named by the hash of the texture it stands for (D176's:
 // 16 hexadecimal digits, then anything; subfolders too). D176's folder is for a few images, all decoded at the start

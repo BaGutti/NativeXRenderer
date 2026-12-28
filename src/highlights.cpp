@@ -81,7 +81,7 @@ bool Highlights::Initialize(IRenderDevice* device) {
     REXLOG_ERROR("[native_x_renderer] the highlights could not be set up: the game's 8 bits");
     return false;
   }
-  REXLOG_INFO("[native_x_renderer] the main 3D view in floats, its highlights bent below white (D-next-28)");
+  REXLOG_INFO("[native_x_renderer] the main 3D view in floats, its highlights bent below white (D-next-31)");
   return true;
 }
 

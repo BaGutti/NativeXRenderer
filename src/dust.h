@@ -1,4 +1,4 @@
-// NativeXRenderer - what floats in the air of the main 3D view: dust (internal, D-next-22) and smoke (D-next-23).
+// NativeXRenderer - what floats in the air of the main 3D view: dust (internal, D-next-25) and smoke (D-next-26).
 //
 // Motes that float in the game's world, around the camera wherever it goes. A compute shader places them, hides those
 // behind the view's depth and lights each with the view's own colors around it, so they show in the beams of light and

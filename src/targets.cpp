@@ -531,7 +531,7 @@ ResolvedTexture* ResolvedTextures::GetOrCreate(uint32_t address, uint32_t guest_
               shadow    ? " (shadow map)"
               : native  ? " (native: a reduced copy of the screen, D127)"
               : reduced ? " (reduced: from the reduced targets of a view over two frames, D159)"
-              : extended ? " (in floats, D-next-28)"
+              : extended ? " (in floats, D-next-31)"
                          : "",
               guest_format, desc.Width, desc.Height);
   return &texture;

@@ -181,7 +181,7 @@ bool Bloom::Initialize(IRenderDevice* device) {
   }
   Set(down_srb_, SHADER_TYPE_COMPUTE, "BloomConstants", constants_);
   Set(finish_srb_, SHADER_TYPE_COMPUTE, "BloomConstants", constants_);
-  REXLOG_INFO("[native_x_renderer] the game's bloom spread as through a lens (D-next-26)");
+  REXLOG_INFO("[native_x_renderer] the game's bloom spread as through a lens (D-next-29)");
   return true;
 }
 

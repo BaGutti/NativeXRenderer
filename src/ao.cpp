@@ -168,7 +168,7 @@ void main() {
 )";
 
 // Pass 2: XeGTAO_MainPass with the normals made in place (32-bit depths) and the Hilbert curve's R2 noise.
-// With RAY_COUNT (D-next-13) rays through the view's scene too, the darker of the two kept.
+// With RAY_COUNT (D-next-16) rays through the view's scene too, the darker of the two kept.
 constexpr const char* kMain = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1) uniform sampler2D src_view_depth;
@@ -829,10 +829,10 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
       rays_fewest_ = {};
     }
     if (!create(rays_, "NativeXRenderer ambient occlusion rays", settings_.rays)) {
-      REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-13): from the depth");
+      REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-16): from the depth");
       rays_ = {};
     } else {
-      REXLOG_INFO("[native_x_renderer] ambient occlusion: {} rays a pixel through the view's scene (D-next-13)",
+      REXLOG_INFO("[native_x_renderer] ambient occlusion: {} rays a pixel through the view's scene (D-next-16)",
                   settings_.rays);
     }
   }
@@ -1027,7 +1027,7 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   }
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
-  const bool traced = scene && rays_.srb;  // D-next-13
+  const bool traced = scene && rays_.srb;  // D-next-16
   const bool fewest = quality == RayQuality::kLow && rays_fewest_.srb;
   Pass& occlusion = !traced                                              ? main_
                     : fewest                                             ? rays_fewest_

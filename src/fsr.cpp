@@ -174,7 +174,7 @@ bool Fsr::Load(IRenderDevice* device) {
     return false;
   }
 #ifndef _WIN32
-  // D-next-29: FSR 4 runs on some GPUs only; asked now, so that SMAA takes its place where it does not.
+  // D-next-32: FSR 4 runs on some GPUs only; asked now, so that SMAA takes its place where it does not.
   RefCntAutoPtr<IRenderDeviceVk> device_vk(device_, IID_RenderDeviceVk);
   if (!device_vk) return false;
   struct {

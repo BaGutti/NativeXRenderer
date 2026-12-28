@@ -1,4 +1,4 @@
-// NativeXRenderer - the world's camera among a view's draws (internal, D-next-14).
+// NativeXRenderer - the world's camera among a view's draws (internal, D-next-17).
 //
 // Most of a view's draws have the world's camera in their constants, some their own object's: the one most of them
 // give is the world's.

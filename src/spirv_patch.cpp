@@ -902,7 +902,7 @@ std::vector<uint32_t> SpecializeUniformWords(const uint32_t* words, size_t word_
 
 namespace {
 
-// More of the specification, for the clamped colors (D-next-28).
+// More of the specification, for the clamped colors (D-next-31).
 constexpr uint32_t kOpExtInst = 12, kOpVectorShuffle = 79;
 constexpr uint32_t kGlslNClamp = 81;
 

@@ -97,7 +97,7 @@ class Upscaler {
   // clip = r x this clip), used in place of the one view_projection gives; where both are there, the difference is
   // measured (last_vote_difference_px).
   // Its context calls go through `queue` (D153). With FSR, without frame generation's inputs, nothing here needs their
-  // result: they may run later, on the record thread (D-next-31), and a failure is then known at the next view. DLSS
+  // result: they may run later, on the record thread (D-next-34), and a failure is then known at the next view. DLSS
   // and frame generation: inside the queue's Sync.
   bool Apply(RecordQueue& queue, Diligent::ITexture* color, Diligent::ITexture* depth,
              Diligent::ITextureView* depth_srv, Diligent::ITexture* output,
@@ -187,7 +187,7 @@ class Upscaler {
   Diligent::RefCntAutoPtr<Diligent::ISuperResolutionFactory> factory_;
   Diligent::RefCntAutoPtr<Diligent::ISuperResolution> dlss_;
   bool available_ = false;
-  std::atomic<bool> failed_{false};  // set where the upscale runs (D-next-31)
+  std::atomic<bool> failed_{false};  // set where the upscale runs (D-next-34)
   std::array<uint8_t, 16> variant_{};  // DLSS's variant id (an INTERFACE_ID)
   Mode mode_ = Mode::kDlaa;
   Provider provider_ = Provider::kDlss;

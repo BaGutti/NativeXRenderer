@@ -1,4 +1,4 @@
-// NativeXRenderer - the depth of field in place of the game's (internal, D-next-24).
+// NativeXRenderer - the depth of field in place of the game's (internal, D-next-27).
 //
 // The game blurs a small copy of the scene and mixes it in by the depth. Here each pixel gets a disc as large as its
 // distance from the focus asks, gathered at half the size with what is behind the focus and what is before it apart,

@@ -312,7 +312,7 @@ if(EXISTS "${_nxr_ffx_dll}")
 else()
   unset(NATIVE_X_RENDERER_FFX_DLL CACHE)
 endif()
-# On Linux, FSR 4 (D-next-29) through the same API: amd_fidelityfx_upscaler_vk.so, which
+# On Linux, FSR 4 (D-next-32) through the same API: amd_fidelityfx_upscaler_vk.so, which
 # https://github.com/auz466/fsr4up-vk builds from the shaders in AMD's own library. Not fetched nor built here: name one
 # to have it copied next to the game's executable, where fsr.cpp loads it from. Without it, SMAA.
 if(UNIX AND NOT APPLE)

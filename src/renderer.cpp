@@ -127,13 +127,13 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
-RayTracing g_ray_tracing;  // D-next-12
-Dust g_dust;               // D-next-22
-Smoke g_smoke;             // D-next-23
-DepthOfField g_dof;        // D-next-24
-Bloom g_bloom;             // D-next-26
-Highlights g_highlights;   // D-next-28
-// D-next-28: the frame draws the scene's color surface (its EDRAM base known from the frames before) in floats, up to
+RayTracing g_ray_tracing;  // D-next-15
+Dust g_dust;               // D-next-25
+Smoke g_smoke;             // D-next-26
+DepthOfField g_dof;        // D-next-27
+Bloom g_bloom;             // D-next-29
+Highlights g_highlights;   // D-next-31
+// D-next-31: the frame draws the scene's color surface (its EDRAM base known from the frames before) in floats, up to
 // the view's end, where it is brought into the usual target.
 bool g_extended = false;
 bool g_extended_ended = false;
@@ -152,15 +152,15 @@ FinishedScene g_finished;
 std::atomic<bool> g_dof_works{false};  // the last one asked for was drawn: the game leaves its own out
 WorldVote g_air_world;     // for both
 std::atomic<double> g_target_frame_rate{0.0};  // SetTargetFrameRate's, 0 not told
-RayQuality g_ray_quality = RayQuality::kUltra;        // of this view (D-next-33)
+RayQuality g_ray_quality = RayQuality::kUltra;        // of this view (D-next-36)
 std::array<uint32_t, 4> g_ray_quality_views{};       // views with each, for the log
-bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
-float g_bounce = 0.0f;          // the bounced light's (D-next-16)
-float g_ray_shadows = 0.0f;     // the ray traced shadows' (D-next-17)
-float g_reflections = 0.0f;     // their strength in this view (D-next-14), as g_ao_rays
+bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-16), chosen between views
+float g_bounce = 0.0f;          // the bounced light's (D-next-19)
+float g_ray_shadows = 0.0f;     // the ray traced shadows' (D-next-20)
+float g_reflections = 0.0f;     // their strength in this view (D-next-17), as g_ao_rays
 RayTracing::Matrix g_ray_scene_world{};
 bool g_ray_scene_built = false;  // in this view, whole or at the ambient occlusion's copy
-bool g_ray_scene_whole = false;  // the ambient occlusion built the view's scene at its end (D-next-13)
+bool g_ray_scene_whole = false;  // the ambient occlusion built the view's scene at its end (D-next-16)
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -431,7 +431,7 @@ class FrameTimer {
     {
       // Begin and End may run on the record thread (D154), Take on the renderer's.
       std::lock_guard<std::mutex> lock(mutex_);
-      // As soon as each is finished, in order: RecentMs is a few frames old, not kQueries (D-next-27).
+      // As soon as each is finished, in order: RecentMs is a few frames old, not kQueries (D-next-30).
       while (pending_[read_]) {
         QueryDataDuration data;
         if (queries_[read_]->GetData(&data, sizeof(data), true) && data.Frequency) {
@@ -970,8 +970,8 @@ HostTarget* TargetFor(const GuestSurface& surface, Binding binding = Binding::kU
   }
   // D175: below the game's resolution, every surface not of the output size at least at its guest size.
   bool native = (g_unscaled_fractions && fraction) || (g_below_guest && surface && !output_size && !shadow);
-  // D-next-28: before the view's end; what is drawn over it, the highway and the HUD, goes in the game's 8 bits.
-  // With an upscaling mode only in the reduced targets (D-next-30): what a frame draws outside its view is 8 bits.
+  // D-next-31: before the view's end; what is drawn over it, the highway and the HUD, goes in the game's 8 bits.
+  // With an upscaling mode only in the reduced targets (D-next-33): what a frame draws outside its view is 8 bits.
   const bool extended = g_extended && !g_extended_ended && output_size && reduced == g_reduced && !surface.depth &&
                         !surface.msaa() && surface.edram_base() == *g_extended_base;
   using Kind = RenderTargets::Kind;
@@ -1060,7 +1060,7 @@ void ResetFrameView() {
   if (!paused) g_auto_upscaled_last_frame = g_auto_view_done;
   g_auto_reduced = g_reduced && (paused ? g_paused_reduced : g_auto_view_done);
   g_view_ended = false;
-  // D-next-28: the second frame of a view over two goes on in the target of the first.
+  // D-next-31: the second frame of a view over two goes on in the target of the first.
   if (!paused) {
     g_extended = g_highlights.active() && GetSettings().highlights.Get() > 0.0 && g_extended_base;
   }
@@ -1199,7 +1199,7 @@ RayQuality ParseRayQuality(std::string_view name) {
                                                                                                : RayQuality::kUltra;
 }
 
-// D-next-27, D-next-33: the rays' quality in this view, the setting's at the most. High instead of Ultra while the
+// D-next-30, D-next-36: the rays' quality in this view, the setting's at the most. High instead of Ultra while the
 // graphics card needs nearly all of a frame's time at the rate the game told (SetTargetFrameRate). The steps below
 // only when frames come late for it for a while: a card held at a rate lowers its clock until a frame takes most of
 // its time, whatever the quality, so its time alone would take a fast card down to Low; and after a cut to a heavier
@@ -1250,7 +1250,7 @@ void ChooseRayQuality() {
   ++g_ray_quality_views[size_t(g_ray_quality)];
 }
 
-// D-next-13, D-next-14: the rays, ready since the start, are used while their settings are above 0.
+// D-next-16, D-next-17: the rays, ready since the start, are used while their settings are above 0.
 void ChooseRays() {
   ChooseRayQuality();
   g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0;
@@ -1259,7 +1259,7 @@ void ChooseRays() {
   g_ray_shadows = RayShadowsReady() ? float(std::clamp(GetSettings().ray_shadows.Get(), 0.0, 1.5)) : 0.0f;
 }
 
-// D-next-12: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
+// D-next-15: the view's draws into the acceleration structures. `keep`: the view goes on and builds them again.
 void BuildRayScene(const AmbientOcclusion::Camera& camera, bool keep) {
   std::shared_ptr<const RayTracing::View> scene = g_ray_tracing.Take(camera, keep);
   g_ray_scene_world = scene->world;
@@ -1386,7 +1386,7 @@ void ExecuteDraw(const Command& c) {
                              (!g_pair_views || (!g_pair_continues && g_frames_since_pause >= kAoAtCopyAfterPairs)) &&
                              AmbientOcclusionCamera(camera, z_min, z_max);
         if (at_copy) {
-          // D-next-13: the scene of the draws so far, whose surfaces are the ones occluded here.
+          // D-next-16: the scene of the draws so far, whose surfaces are the ones occluded here.
           const bool rays = g_ao_rays;
           if (rays) BuildRayScene(camera, true);
           PassScope pass(PassTimer::kAmbientOcclusion);
@@ -1757,7 +1757,7 @@ void ExecuteResolve(const Command& c) {
     g_auto_reduced = false;
     antialiased_before = std::exchange(g_scene_aa_before_upscale, false);
   }
-  if (upscale_copy) EndExtended(surface);  // a frame without a view (D-next-28)
+  if (upscale_copy) EndExtended(surface);  // a frame without a view (D-next-31)
   HostTarget* source = TargetFor(surface);
   if (g_passes.enabled()) {
     g_passes.Mark(g_device->context(), source ? g_passes.Key(PassTimer::kResolve, source->width, source->height)
@@ -2009,7 +2009,7 @@ void ExecuteResolve(const Command& c) {
   }
   if (g_draw) g_draw->TargetsChanged();
   g_resolved.Touch(target, ResolveGuestBytes(c.fetch[0], c.fetch[5], format, width, height, slices, cube, volume));
-  if (upscale_copy) {  // D-next-24
+  if (upscale_copy) {  // D-next-27
     g_finished.copy = target;
     g_finished.resolve = target->last_resolve;
   }
@@ -2260,7 +2260,7 @@ void ApplyAmbientOcclusion() {
   }
   std::shared_ptr<const AmbientOcclusion::Targets> targets = g_ambient_occlusion.TargetsFor(color->width, color->height);
   if (!targets) return;
-  // D-next-13. A view over two frames (D159) has only the second's draws here: from the depth; and so are the few
+  // D-next-16. A view over two frames (D159) has only the second's draws here: from the depth; and so are the few
   // surfaces drawn after an application at the copy, which are not worth a second scene.
   const bool rays = g_ao_rays && !g_pair_continues && !g_ao_at_copy;
   if (rays) {
@@ -2283,7 +2283,7 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
-// D-next-14: the floor's reflections, from the finished view (its lights and haze too), with the scene the ambient
+// D-next-17: the floor's reflections, from the finished view (its lights and haze too), with the scene the ambient
 // occlusion built or, without one, the whole view's. The second frame of a view over two (D159) has not all its draws.
 void ApplyReflections() {
   HostTarget* color = g_scene_color;
@@ -2332,7 +2332,7 @@ bool AirViewReady(AirView& view) {
   return true;
 }
 
-// D-next-23: the smoke, in the light over the view's surfaces, before anything else is added to them.
+// D-next-26: the smoke, in the light over the view's surfaces, before anything else is added to them.
 void ApplySmoke() {
   const float strength = float(std::clamp(GetSettings().smoke.Get(), 0.0, 1.5));
   AirView air;
@@ -2348,7 +2348,7 @@ void ApplySmoke() {
   g_draw->TargetsChanged();
 }
 
-// D-next-22: the dust, over the finished view and its reflections.
+// D-next-25: the dust, over the finished view and its reflections.
 void ApplyDust() {
   const float strength = float(std::clamp(GetSettings().dust.Get(), 0.0, 3.0));
   AirView air;
@@ -2361,7 +2361,7 @@ void ApplyDust() {
   g_draw->TargetsChanged();
 }
 
-// D-next-12: the debug view in the view's place, its scene built here unless the ambient occlusion did.
+// D-next-15: the debug view in the view's place, its scene built here unless the ambient occlusion did.
 void ApplyRayTracing() {
   HostTarget* color = g_scene_color;
   HostTarget* depth = g_scene_depth;
@@ -2383,7 +2383,7 @@ void ApplyRayTracing() {
   g_draw->TargetsChanged();
 }
 
-// D-next-28: the scene in floats brought below white, into the surface's usual target, which it returns (nullptr: it
+// D-next-31: the scene in floats brought below white, into the surface's usual target, which it returns (nullptr: it
 // was not in floats); what follows in the frame uses that one.
 HostTarget* EndExtended(const GuestSurface& surface) {
   if (!g_extended || g_extended_ended) return nullptr;
@@ -2393,7 +2393,7 @@ HostTarget* EndExtended(const GuestSurface& surface) {
   using Kind = RenderTargets::Kind;
   HostTarget* to = g_targets.Get(surface, from->reduced ? Kind::kReduced : Kind::kRender);
   if (!to || !to->view) return nullptr;
-  // D-next-30: the reduced target in 8 bits is the view's from here, for the upscaler and for PromoteReduced.
+  // D-next-33: the reduced target in 8 bits is the view's from here, for the upscaler and for PromoteReduced.
   if (from->reduced) {
     std::erase_if(g_reduced_used, [&](const auto& used) { return used.second == from || used.second == to; });
     g_reduced_used.emplace_back(surface, to);
@@ -2466,7 +2466,7 @@ void UpscaleScene() {
                                 if (g_draw) g_draw->DrawObjectMotion(motion, g_scene_depth->view);
                               }, voted ? &vote : nullptr);
     };
-    // FSR's operations are queued as the draws' (D-next-31). With DLSS, and for frame generation's inputs, a
+    // FSR's operations are queued as the draws' (D-next-34). With DLSS, and for frame generation's inputs, a
     // synchronization point of the record queue: prepare needs the result, and what is queued inside it (the motion
     // draws) runs at once.
     const bool queued = g_upscaler.provider() == Upscaler::Provider::kFsr && !g_frame_generation;
@@ -2528,7 +2528,7 @@ void UpscaleScene() {
   g_scene_color = g_scene_depth = nullptr;
 }
 
-// D-next-24: the finished scene's copy blurred by the shot's focus. A copy blurred already (a frame that shows the last
+// D-next-27: the finished scene's copy blurred by the shot's focus. A copy blurred already (a frame that shows the last
 // one's scene again) stays as it is.
 void ExecuteBlurBackground(const Command& c) {
   if (g_finished.blurred || (g_finished.copy && g_finished.copy->last_resolve != g_finished.resolve)) return;
@@ -2549,7 +2549,7 @@ void ExecuteBlurBackground(const Command& c) {
   if (g_draw) g_draw->TargetsChanged();
 }
 
-// D-next-26: the game's finished bloom, its last resolve, spread; the composite then samples the result.
+// D-next-29: the game's finished bloom, its last resolve, spread; the composite then samples the result.
 void ExecuteSpreadBloom() {
   const float strength = float(std::clamp(GetSettings().bloom.Get(), 0.0, 2.0));
   ResolvedTexture* bloom = std::exchange(g_last_resolved, nullptr);
@@ -3251,7 +3251,7 @@ void DetachTitle() {
     g_device->queue().SetThreaded(false);
     g_device->queue().SetDelay(0);
 #ifndef _WIN32
-    // D-next-11: the device stays until the process ends (D196), but its swap chain cannot: by then SDL has closed its connection
+    // D-next-14: the device stays until the process ends (D196), but its swap chain cannot: by then SDL has closed its connection
     // to the display, which the driver uses to destroy a Wayland or X11 swap chain (a crash at exit).
     g_device->ReleaseSwapChain();
 #endif
@@ -3298,7 +3298,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
     return false;
   };
   // FSR 3.1 picks 16-bit shaders where the GPU has them: the device enables them then (D116), and what FSR 4's need
-  // (D-next-29).
+  // (D-next-32).
   bool fsr = GetSettings().antialiasing.Get().rfind("fsr", 0) == 0;
   if (!device->Create(native_window, fsr) || !g_blit.Initialize(device->device())) {
     return fall_back("no host device");
@@ -3589,7 +3589,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       ao.denoise_passes = std::clamp(GetSettings().ao_denoise.Get(), 0, 4);
       ao.denoise_blur = float(std::clamp(GetSettings().ao_denoise_blur.Get(), 0.05, 10.0));
       ao.noise_moves = GetSettings().ao_noise_moves.Get();
-      ao.rays = std::clamp(GetSettings().ao_rays.Get(), 0, 32);  // D-next-13
+      ao.rays = std::clamp(GetSettings().ao_rays.Get(), 0, 32);  // D-next-16
       if (device->device()->GetDeviceInfo().Features.RayTracing != DEVICE_FEATURE_STATE_ENABLED) ao.rays = 0;
       {
         std::string resolution = GetSettings().ao_resolution.Get();
@@ -3609,7 +3609,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         }
       }
     }
-    // D-next-12: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
+    // D-next-15: the ray tracing's scene, taken at the main 3D view's end as the ambient occlusion is.
     if (auto debug = RayTracing::ParseDebug(GetSettings().ray_tracing_debug.Get());
         debug != RayTracing::Debug::kOff || GetSettings().reflections.Get() > 0.0 ||
             GetSettings().bounced_light.Get() > 0.0 || GetSettings().ray_shadows.Get() > 0.0 ||
@@ -4316,8 +4316,8 @@ void ExecuteFrameEnd(const Command& c) {
     }
     if (g_ray_tracing.active()) {
       const auto used = std::exchange(g_ray_quality_views, {});
-      REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-12): {}; fewer rays in {} views "
-                  "(D-next-27); views by quality: ultra {}, high {}, medium {}, low {} (D-next-33)",
+      REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-15): {}; fewer rays in {} views "
+                  "(D-next-30); views by quality: ultra {}, high {}, medium {}, low {} (D-next-36)",
                   frame, g_ray_tracing.TakeStats(), used[1] + used[2] + used[3], used[0], used[1], used[2], used[3]);
     }
     if (g_spatial) {

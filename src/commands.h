@@ -46,8 +46,8 @@ struct Command {
     kFrameEnd,
     kBeginView,
     kEndViewGeometry,
-    kBlurBackground,  // D-next-24: the shot's focus, in `matrix`
-    kSpreadBloom,     // D-next-26
+    kBlurBackground,  // D-next-27: the shot's focus, in `matrix`
+    kSpreadBloom,     // D-next-29
     kAspectBox,
     kReadBack,  // D171: a resolved texture the game locked, copied back into guest memory
   };

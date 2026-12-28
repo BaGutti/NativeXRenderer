@@ -42,7 +42,7 @@ bool RayShadowsReady();
 bool DustReady();
 bool SmokeReady();
 bool DepthOfFieldReady();
-void SetTargetFrameRate(double frames_per_second);  // any thread (D-next-27)
+void SetTargetFrameRate(double frames_per_second);  // any thread (D-next-30)
 bool BloomReady();
 bool HighlightsReady();
 // See native_x_renderer::BlurBackground.

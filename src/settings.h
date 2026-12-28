@@ -288,69 +288,69 @@ class Settings final : public rex::SettingOwner {
   // renderer.cpp
   REX_SETTING(i32, ao_rays, 0,
               "Experimental: the ambient occlusion made with this many rays a pixel (1-32) through the 3D view's "
-                    "scene too, not from its depth alone: what the view hides occludes as well (D-next-13). "
+                    "scene too, not from its depth alone: what the view hides occludes as well (D-next-16). "
                     "The number is read at startup; if above 0 then, 0 and back while the game runs turn the rays "
                     "off and on. Needs native_x_renderer_ao on and a graphics card with ray queries. 0: from the "
                     "depth");
   // renderer.cpp
   REX_SETTING(f64, reflections, 0.0,
               "Experimental: the main 3D view's floor and its shiny materials reflect the scene, by rays through "
-                    "it (D-next-14, D-next-15): their strength, 1 a polished floor's. 0: none, and if above 0 at "
+                    "it (D-next-17, D-next-18): their strength, 1 a polished floor's. 0: none, and if above 0 at "
                     "startup they can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
   REX_SETTING(f64, bounced_light, 0.0,
-              "Experimental: the main 3D view's surfaces light one another, by rays through its scene (D-next-16): a "
+              "Experimental: the main 3D view's surfaces light one another, by rays through its scene (D-next-19): a "
                     "lit screen colors the floor and the band beside it. Its strength, 0 to 4, 1 as measured. 0: none, if "
                     "this or the reflections are above 0 at startup it can be turned off and on while the game runs. "
                     "Needs a graphics card with ray queries");
   // renderer.cpp
   REX_SETTING(f64, ray_shadows, 0.0,
               "Experimental: the shadows of the lights over the stage in the main 3D view, by rays through its scene "
-                    "(D-next-17): sharp where things touch, softer the farther they are. Their strength, 1 as "
+                    "(D-next-20): sharp where things touch, softer the farther they are. Their strength, 1 as "
                     "measured, 1.5 at most. 0: none, if this, the bounced light or the reflections are above 0 at "
                     "startup it can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
   REX_SETTING(bool, lighter_rays, true,
               "While the graphics card cannot keep the game's frame rate, the rays' quality goes down a step at a time "
-                    "from native_x_renderer_ray_quality, and up again once it can (D-next-27, D-next-33). For a game "
+                    "from native_x_renderer_ray_quality, and up again once it can (D-next-30, D-next-36). For a game "
                     "that tells its frame rate. False: always that quality");
   // renderer.cpp
   REX_SETTING(std::string, ray_quality, "ultra",
-              "How many rays the ray tracing sends (D-next-33): ultra all; high half the ambient occlusion's and the "
+              "How many rays the ray tracing sends (D-next-36): ultra all; high half the ambient occlusion's and the "
                     "reflections'; medium also the bounced light and the shadows with a quarter of the places; low a "
                     "quarter of the occlusion's and the reflections' rays. It can be changed while the game runs");
   // renderer.cpp
   REX_SETTING(f64, dust, 0.0,
-              "Dust that floats in the main 3D view's lights (D-next-22), lit by the view's own colors. Its strength, "
+              "Dust that floats in the main 3D view's lights (D-next-25), lit by the view's own colors. Its strength, "
                     "1 as measured, 3 at most. 0: none; if it is above 0 at startup it can be turned off and on while "
                     "the game runs");
   // renderer.cpp
   REX_SETTING(f64, smoke, 0.0,
-              "Smoke that rises through the main 3D view's light beams and haze (D-next-23): the light the game's "
+              "Smoke that rises through the main 3D view's light beams and haze (D-next-26): the light the game's "
                     "translucent draws add gets thicker and thinner places. Its strength, 1 as measured, 1.5 at most. "
                     "0: none; if it is above 0 at startup it can be turned off and on while the game runs. Needs the "
                     "ambient occlusion with native_x_renderer_ao_spare_translucent");
   // renderer.cpp
   REX_SETTING(f64, depth_of_field, 0.0,
-              "The depth of field at the output's resolution in place of the game's blurred small copy (D-next-24), "
+              "The depth of field at the output's resolution in place of the game's blurred small copy (D-next-27), "
                     "for a game whose hook gives its focus. The blur's size, 1 the game's, 2 at most. 0: the game's "
                     "own; if it is above 0 at startup it can be turned off and on while the game runs");
   // renderer.cpp
   REX_SETTING(f64, bloom, 0.0,
-              "The game's bloom spread further and smoother, as light through a lens (D-next-26), for a game whose hook "
+              "The game's bloom spread further and smoother, as light through a lens (D-next-29), for a game whose hook "
                     "says when it is ready. The far glow's strength, 1 as measured, 2 at most. 0: the game's own; if it "
                     "is above 0 at startup it can be turned off and on while the game runs");
   // renderer.cpp
   REX_SETTING(f64, highlights, 0.0,
               "The main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter than white "
-                    "keeps its shape and its color, brought back below white at the view's end (D-next-28), for a game "
+                    "keeps its shape and its color, brought back below white at the view's end (D-next-31), for a game "
                     "whose profile gives the view's end. How much, 1 as measured, 2 at most. 0: the game's own; if it "
                     "is above 0 at startup it can be turned off and on while the game runs. Not with an "
                     "upscaling mode");
   // renderer.cpp
   REX_SETTING(std::string, ray_tracing_debug, "off",
               "Experimental: the main 3D view's scene rebuilt for ray tracing and seen in place of the view (read at "
-                    "startup, D-next-12): off, distance (each pixel's ray), normals (the triangles') or match (the "
+                    "startup, D-next-15): off, distance (each pixel's ray), normals (the triangles') or match (the "
                     "rays against the game's depth: green the same surface, red nearer, blue farther, magenta "
                     "missed), or reflections, bounce or shadows (alone; with their settings). Needs a graphics "
                     "card with ray queries");
@@ -461,7 +461,7 @@ class Settings final : public rex::SettingOwner {
                       ".bmp or .tga, subfolders too; relative to the game's executable. Empty: none");
   // hd_textures.cpp
   REX_SETTING(bool, hd_textures, false,
-              "The game's textures drawn from a pack of larger ones (D-next-25), read as they are first drawn; it can be "
+              "The game's textures drawn from a pack of larger ones (D-next-28), read as they are first drawn; it can be "
                       "turned off and on while the game runs");
   // hd_textures.cpp
   REX_SETTING(std::string, hd_textures_folder, "hd_textures",

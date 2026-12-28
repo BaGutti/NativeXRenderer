@@ -95,10 +95,10 @@ struct HostTarget {
   bool reduced = false;  // at the reduced scale (D49)
   bool shadow = false;   // a shadow map, at the shadow scale (D92)
   bool native = false;   // a reduced copy of the screen, at scale 1 (D127)
-  bool extended = false;  // the scene in floats, above white too (D-next-28)
+  bool extended = false;  // the scene in floats, above white too (D-next-31)
   RenderScale scale;     // host pixels per guest pixel of this target
   // Depth targets: how many of its pixels one of the depth it holds covers on an axis: more than 1 once the reduced
-  // target's was enlarged into it (PromoteReduced), until its next clear (D-next-32).
+  // target's was enlarged into it (PromoteReduced), until its next clear (D-next-35).
   float enlarged = 1.0f;
   uint64_t last_used = 0;  // the frame it was last drawn to, cleared or resolved from (D52)
   uint64_t written = 0;    // when it was last drawn to or cleared, in the renderer's order of writes (D95)
@@ -123,8 +123,8 @@ struct Freed {
 class RenderTargets {
  public:
   // The scale a host target is at: the render scale, the reduced one (D49), the shadow maps' (D92) or 1, the guest's
-  // (D127). kExtended: at the render scale, a k_8_8_8_8 color surface in floats (D-next-28); kReducedExtended: at the
-  // reduced one (D-next-30).
+  // (D127). kExtended: at the render scale, a k_8_8_8_8 color surface in floats (D-next-31); kReducedExtended: at the
+  // reduced one (D-next-33).
   enum class Kind : uint8_t { kRender, kReduced, kShadow, kNative, kExtended, kReducedExtended };
 
   void Initialize(Diligent::IRenderDevice* device, const RenderScale& scale);
@@ -213,7 +213,7 @@ struct ResolvedTexture {
   uint64_t guest_hash = 0;
 
   // Every slice as a 2D array, as the translated shaders sample 2D and stacked textures (not a cube or a 3D texture).
-  // Another picture shown in its place until its next resolve, where one is (D-next-26).
+  // Another picture shown in its place until its next resolve, where one is (D-next-29).
   Diligent::ITextureView* ArrayView() const {
     return cube || volume ? nullptr : instead_ ? instead_ : array_view_;
   }
@@ -267,7 +267,7 @@ class ResolvedTextures {
   // D127), with `reduced` at the reduced scale (resolved from a reduced target of a view over two frames, D159);
   // nullptr for an unknown format.
   // With `volume` a 3D texture of `slices` depth (D-next-3). With `extended` in floats what the format has in 8 bits
-  // (resolved from the scene in floats, D-next-28).
+  // (resolved from the scene in floats, D-next-31).
   ResolvedTexture* GetOrCreate(uint32_t address, uint32_t guest_format, uint32_t width, uint32_t height,
                                uint32_t slices, bool cube = false, bool shadow = false, bool native = false,
                                bool reduced = false, bool volume = false, bool extended = false);
@@ -278,7 +278,7 @@ class ResolvedTextures {
   // among the cube textures, or only among the others. nullptr if that one was invalidated (D70): the guest
   // memory holds newer data.
   ResolvedTexture* FindNewest(uint32_t address);
-  // What samples `texture` gets `view`, a 2D array of one slice, until its next resolve (D-next-26).
+  // What samples `texture` gets `view`, a 2D array of one slice, until its next resolve (D-next-29).
   void ShowInstead(ResolvedTexture* texture, Diligent::ITextureView* view) {
     texture->instead_ = view;
     ++generation_;

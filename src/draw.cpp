@@ -48,7 +48,7 @@ namespace draw_util = rg::draw_util;
 using Translator = rg::SPIRVShaderTranslator;
 
 // What one draw computed, for the system constants.
-// The most a draw writes into the scene in floats (D-next-28): bright, with room for many to add up.
+// The most a draw writes into the scene in floats (D-next-31): bright, with room for many to add up.
 constexpr float kExtendedLimit = 16.0f;
 
 struct DrawContext {
@@ -61,7 +61,7 @@ struct DrawContext {
   bool depth_write;
   RenderScale target_scale;  // the scale of the draw's own target: its pixel position reverts it (D128)
   bool textures_kept;        // the last draw's texture look-ups hold (D139): its swizzles, signs and scales too
-  float color_limits[4];     // the most a color can be in each target; 0: as the target holds it (D-next-28)
+  float color_limits[4];     // the most a color can be in each target; 0: as the target holds it (D-next-31)
 };
 
 bool DrawBlendsRt0(const rg::RegisterFile& regs) {
@@ -869,7 +869,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     // Xenos path (the larger axis, for more bias rather than less), so the bias stays what the game asked (D92).
     state.slope_scaled_depth_bias =
         slope * xenos::kPolygonOffsetScaleSubpixelUnit * std::max(sized->scale.x, sized->scale.y);
-    // D-next-32: a depth enlarged from the reduced targets differs from the same surface drawn again by up to half a
+    // D-next-35: a depth enlarged from the reduced targets differs from the same surface drawn again by up to half a
     // reduced pixel of its slope on each axis: that much towards the viewer, or it is hidden in stripes by itself.
     if (depth->enlarged > 1.0f && depth_control.z_enable) {
       const float nearer = depth_control.zfunc == xenos::CompareFunction::kLessEqual      ? -1.0f
@@ -1454,7 +1454,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       if (world_vote_ && !scene_testing_depth_) world_vote_->Clear();
     }
   }
-  // D178: the ambient occlusion's camera, from the view's draws: the one most of them have (D-next-24), as the first
+  // D178: the ambient occlusion's camera, from the view's draws: the one most of them have (D-next-27), as the first
   // can have another projection of its own.
   if (view_camera_wanted_ && !waiting_for_scene_ && output_sized &&
       (state.depth_write || state.depth_enable) && !vertex_registers_.empty()) {
@@ -1555,7 +1555,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     queue.Push([attribs](IDeviceContext* context) { context->Draw(attribs); });
   }
 
-  // D-next-12: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
+  // D-next-15: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
   if (world_vote_ && !waiting_for_scene_ && output_sized && state.depth_write && !vertex_registers_.empty()) {
     uint32_t matrix = 0;
     bool transposed = false;
@@ -1650,7 +1650,7 @@ void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modifi
   if (!vertex_shader.GetTextureBindingsAfterTranslation().empty()) {
     return ray_tracing_->Skipped(RayTracing::kSkipTextures);
   }
-  // D-next-13: a ray would find cut-out triangles (fences, trusses, leaves) solid, their holes included.
+  // D-next-16: a ray would find cut-out triangles (fences, trusses, leaves) solid, their holes included.
   if (DoesCoverageDependOnAlpha(registers_->Get<rg::reg::RB_COLORCONTROL>())) {
     return ray_tracing_->Skipped(RayTracing::kSkipCutout);
   }
@@ -2026,7 +2026,7 @@ void DrawPath::FillSystemConstants(const DrawContext& draw) {
     uint32_t bits = 0x3F800000u + (uint32_t(bias) << 23);
     std::memcpy(&c.color_exp_bias[i], &bits, sizeof(bits));
   }
-  // D-next-28: the bounds of what the shader writes (spirv::ClampColorOutputs, with native_x_renderer_highlights).
+  // D-next-31: the bounds of what the shader writes (spirv::ClampColorOutputs, with native_x_renderer_highlights).
   constexpr float kAny = std::numeric_limits<float>::max();
   for (uint32_t i = 0; i < 4; ++i) {
     const float limit = draw.color_limits[i];
@@ -2066,7 +2066,7 @@ void DrawPath::EndFrame(bool view_continues) {
   if (!view_continues) object_motion_.EndFrame();
   motion_draws_.clear();
   motion_data_.clear();
-  if (ray_tracing_) ray_tracing_->Clear();  // the same: their indices go with the frame (D-next-12)
+  if (ray_tracing_) ray_tracing_->Clear();  // the same: their indices go with the frame (D-next-15)
   // Every 600 frames, the pipelines not drawn in the last 600 let go of their textures (D55), now that the
   // motion draws, which commit the bindings of the frame's draws again, are done.
   uint64_t frame = device_->frames_expected();

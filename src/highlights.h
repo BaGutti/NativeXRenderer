@@ -1,4 +1,4 @@
-// NativeXRenderer - the light above white (internal, D-next-28).
+// NativeXRenderer - the light above white (internal, D-next-31).
 //
 // A game that draws its scene in 8 bits cuts whatever is brighter than white: a flame, a lamp or a lit shirt becomes a
 // flat patch. Here the main 3D view is drawn in floats, and at its end the brightest part of the range is bent so that

@@ -23,12 +23,12 @@ struct RayTracing::ReflectConstants {
   float world[3][4];              // View::world
   uint32_t size[2], step, debug;
   float strength;
-  uint32_t views, triangles, history;  // history: the last view's bounced light can be used (D-next-16)
+  uint32_t views, triangles, history;  // history: the last view's bounced light can be used (D-next-19)
   float last_world[3][4], last_ray[4];
   float bounce, shadows;
-  uint32_t sparse;  // 1: every second pixel sends a reflection ray (D-next-27), 2: one in four (D-next-33)
+  uint32_t sparse;  // 1: every second pixel sends a reflection ray (D-next-30), 2: one in four (D-next-36)
   // The bounced light and the shadows have a place every so many of the view's pixels on both axes, 2 or 4, in this
-  // view and in the last (D-next-33).
+  // view and in the last (D-next-36).
   uint32_t scale, last_scale, pad[3];
 };
 
@@ -106,7 +106,7 @@ void main() {
 // A ray through every pixel against the game's depth. The counters: 0 pixels with a surface in the game's depth, 1 of
 // them hit at its depth (within 2 % or 2 cm), 2 hit nearer, 3 hit farther, 4 missed; 5 background pixels, 6 of them
 // hit.
-// D-next-19. The triangles that are whole farther than what a ray needs are left out of the structure (a corner that is
+// D-next-22. The triangles that are whole farther than what a ray needs are left out of the structure (a corner that is
 // not a number): built fast, it sorts the triangles by their place in the box around them all, and a sky or a skyline
 // hundreds of meters away puts a whole stage into a few places of it.
 constexpr char kNear[] = R"(#version 450
@@ -176,14 +176,14 @@ void main() {
 }
 )";
 
-// D-next-14. The shaders' constants, and what the views have shown: the game changes its camera every few seconds, so
+// D-next-17. The shaders' constants, and what the views have shown: the game changes its camera every few seconds, so
 // the color of a place out of the view was often in one before. Cells of the world in a hash table, of two sizes.
 constexpr char kReflectCommon[] = R"(
 layout(std140, binding = 0) uniform RtReflect {
   vec4 ray; vec4 depth_unpack; vec4 world[3]; uvec2 size; uint step_size; uint debug; float strength; uint views;
   uint triangles; uint history; vec4 last_world[3]; vec4 last_ray; float bounce; float shadows;
-  uint sparse;  // D-next-27
-  uint scale; uint last_scale;  // D-next-33
+  uint sparse;  // D-next-30
+  uint scale; uint last_scale;  // D-next-36
 };
 struct Seen { uint key, color, view, pad; };
 const uint kCells = 1u << 20;
@@ -263,7 +263,7 @@ void main() {
 }
 )";
 
-// D-next-15. The shiny materials' normals at their triangles' corners, smooth as the mesh was meant: the triangles that
+// D-next-18. The shiny materials' normals at their triangles' corners, smooth as the mesh was meant: the triangles that
 // share a corner have it at the same position to the bit, whatever their draws. In three steps: the table empty, each
 // triangle's normal added at its corners, and each corner's in its mark (bit 0: shiny, bit 1: a cube map's
 // material; an octahedral normal above).
@@ -333,7 +333,7 @@ float ViewDepth(ivec2 pixel) {
 vec3 ViewPlace(ivec2 pixel, float depth) {
   return vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0) * depth;
 }
-// D-next-20. The normal of a surface the scene leaves out (cut out by its alpha: ripped jeans, a fence), from the
+// D-next-23. The normal of a surface the scene leaves out (cut out by its alpha: ripped jeans, a fence), from the
 // depths beside the pixel, on each axis the nearer one's. 0 where there is none, or past the scene's reach.
 vec3 DepthNormal(ivec2 pixel, float depth) {
   if (depth > kSceneReach) return vec3(0.0);
@@ -397,8 +397,8 @@ vec3 Incoming(vec3 origin, vec3 towards, vec3 noise, out float far) {
 }
 )";
 
-// D-next-14. A pixel of the floor (a triangle of the scene at the game's depth that faces the world's up) sends rays to
-// where a slightly rough floor mirrors; one of a shiny material (D-next-15), rougher and as much as the material says.
+// D-next-17. A pixel of the floor (a triangle of the scene at the game's depth that faces the world's up) sends rays to
+// where a slightly rough floor mirrors; one of a shiny material (D-next-18), rougher and as much as the material says.
 // What a ray hits has no material here, so its color is the view's own where the view shows that point, or else what
 // earlier views showed there. Alpha: the pixel's depth, 0 for what does not mirror.
 constexpr char kReflect[] = R"(
@@ -414,7 +414,7 @@ layout(binding = 8) uniform sampler2D scene_gloss;
 layout(r16f, binding = 9) uniform writeonly image2D out_spread;
 )";
 constexpr char kReflectMain[] = R"(
-const int kRays = 1;  // the filter takes its noise: two cost 0.5 to 0.9 ms more (D-next-19)
+const int kRays = 1;  // the filter takes its noise: two cost 0.5 to 0.9 ms more (D-next-22)
 vec3 CornerNormal(uint mark) {
   vec2 oct = vec2(mark >> 17, (mark >> 2) & 0x7FFFu) / 32767.0 * 2.0 - 1.0;
   vec3 n = vec3(oct, 1.0 - abs(oct.x) - abs(oct.y));
@@ -511,8 +511,8 @@ void main() {
 }
 )";
 
-// D-next-27. The pixels between those that sent rays (sparse): the mean of the four nearest that did, at about the
-// same depth. Beside each of a checkerboard's; the corners around it with one in four (D-next-33).
+// D-next-30. The pixels between those that sent rays (sparse): the mean of the four nearest that did, at about the
+// same depth. Beside each of a checkerboard's; the corners around it with one in four (D-next-36).
 constexpr char kReflectFill[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D scene_depth;
@@ -552,7 +552,7 @@ void main() {
 )";
 
 // The rays' noise away: a 5x5 filter among the floor's pixels of about the same depth, twice (steps of 1 and 2), no
-// wider than the pixel's own reflection is smeared: near what it mirrors it stays sharp (D-next-18).
+// wider than the pixel's own reflection is smeared: near what it mirrors it stays sharp (D-next-21).
 constexpr char kReflectBlur[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D reflection;
@@ -584,7 +584,7 @@ void main() {
 }
 )";
 
-// D-next-16. The light that bounces: every second pixel of the view, on both axes, sends a ray around its surface's
+// D-next-19. The light that bounces: every second pixel of the view, on both axes, sends a ray around its surface's
 // normal (more towards it, as light falls), and what it meets lights it. One ray, so much noise: averaged with the
 // last views' where they showed the same place. out_surface: the normal and the depth, for the filter.
 constexpr char kBounce[] = R"(
@@ -630,7 +630,7 @@ constexpr char kBounceMain[] = R"(
 layout(binding = 10) uniform sampler2D known_surface;  // the shadows' of this view, where step_size is 1
 const float kViews = 24.0;  // averaged at the most
 void main() {
-  // D-next-27. Two pixels beside each other an invocation: where both were seen a while one of them is lit anew, so
+  // D-next-30. Two pixels beside each other an invocation: where both were seen a while one of them is lit anew, so
   // that no invocation waits for another's ray.
   ivec2 places[2];
   vec4 lasts[2];
@@ -694,7 +694,7 @@ void main() {
     // What is near counts more than it would: the game's own ambient light has the far part, and all of it again
     // would gray the view.
     light /= 1.0 + far * far * (1.0 / 64.0);
-    // D-next-21. What is nearer than the view's depths tell apart is a surface's own other side: the lips from
+    // D-next-24. What is nearer than the view's depths tell apart is a surface's own other side: the lips from
     // inside a mouth, whose lit skin is outside.
     light *= smoothstep(0.03, 0.15, far);
     float count = min(lasts[k].a + 1.0, kViews);
@@ -703,7 +703,7 @@ void main() {
 }
 )";
 
-// D-next-17. The shadows of the lights over the stage: two wide ones, one before the band and one behind it, so what is
+// D-next-20. The shadows of the lights over the stage: two wide ones, one before the band and one behind it, so what is
 // close to a surface casts a sharp shadow on it and what is far a soft one. Half the view's
 // size and averaged, as the bounced light.
 constexpr char kShadow[] = R"(
@@ -816,7 +816,7 @@ void main() {
 
 // Into the view's pixels. What a surface gives back is its own color, which the renderer does not know: the view's
 // color there is that and its light's, so half of it, and little where the view is dark: black leather and white cloth
-// under the same light have to stay apart (D-next-20).
+// under the same light have to stay apart (D-next-23).
 constexpr char kBounceApply[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D light;
@@ -842,7 +842,7 @@ void main() {
     }
   }
   vec3 result = sum.a > 1e-5 ? sum.rgb / sum.a : vec3(0.0);
-  // The shadows (D-next-17) are what the color is multiplied by. The game has shadows of its own there, and its light
+  // The shadows (D-next-20) are what the color is multiplied by. The game has shadows of its own there, and its light
   // is not all from above: never black.
   if (step_size == 0u) {
     imageStore(out_result, pixel, vec4(vec3(1.0 - min(result.r * 1.25 * shadows, 0.85)), 1.0));
@@ -853,7 +853,7 @@ void main() {
     float most = max(color.r, max(color.g, color.b));
     vec3 own = 1.2 * most / (most + 0.25) * mix(vec3(1.0), color / max(most, 1e-4), 0.5);
     // Beside a surface in full light nothing turns white, as with the reflections of materials.
-    // Its colors a little stronger on what is gray, not on what has a color of its own, as skin (D-next-21).
+    // Its colors a little stronger on what is gray, not on what has a color of its own, as skin (D-next-24).
     float colored = 1.0 - min(color.r, min(color.g, color.b)) / max(most, 1e-4);
     float stronger = mix(1.6, 1.0, smoothstep(0.1, 0.4, colored));
     result = max(mix(vec3(dot(result, vec3(0.299, 0.587, 0.114))), result, stronger), 0.0) * 3.0 * bounce;
@@ -865,7 +865,7 @@ void main() {
 }
 )";
 
-// D-next-15. A draw again, with its own vertex shader: its specular map where the view shows it.
+// D-next-18. A draw again, with its own vertex shader: its specular map where the view shows it.
 constexpr char kGlossPS[] = R"(
 layout(std140, binding = 0) uniform RtGloss { vec4 gloss_color; vec4 depth_unpack; };
 layout(binding = 1) uniform sampler2DArray gloss_map;
@@ -1046,7 +1046,7 @@ bool RayTracing::Initialize(IRenderDevice* device, Debug debug) {
   static const char* const kNames[] = {"off", "the rays' distance", "the triangles' normals",
                                        "the rays against the game's depth",
                                        "the reflections alone, whole, on the floor in blue"};
-  REXLOG_INFO("[native_x_renderer] ray tracing (D-next-12): the main 3D view's scene in an acceleration structure, "
+  REXLOG_INFO("[native_x_renderer] ray tracing (D-next-15): the main 3D view's scene in an acceleration structure, "
               "built for every view; debug view: {}",
               kNames[int(debug)]);
   return true;
@@ -1592,7 +1592,7 @@ bool RayTracing::InitializeReflections() {
     REXLOG_ERROR("[native_x_renderer] the floor's reflections could not be set up: off");
     return false;
   }
-  REXLOG_INFO("[native_x_renderer] the floor's reflections with rays through the view's scene (D-next-14)");
+  REXLOG_INFO("[native_x_renderer] the floor's reflections with rays through the view's scene (D-next-17)");
   return true;
 }
 
@@ -1632,11 +1632,11 @@ void RayTracing::DrawGloss(IDeviceContext* context, ITextureView* depth, uint32_
   context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
 }
 
-// D-next-16: the light that bounces, from the view's color, into bounce_light_[0] (the view's size).
+// D-next-19: the light that bounces, from the view's color, into bounce_light_[0] (the view's size).
 bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constants, ITextureView* color,
                              ITextureView* depth, ITexture* known) {
   // The textures have the places of the finer scale, and the coarser one uses a corner of them: a change of quality
-  // keeps what the last views averaged (D-next-33).
+  // keeps what the last views averaged (D-next-36).
   const uint32_t most_width = (constants.size[0] + 1) / 2, most_height = (constants.size[1] + 1) / 2;
   const uint32_t width = (constants.size[0] + constants.scale - 1) / constants.scale;
   const uint32_t height = (constants.size[1] + constants.scale - 1) / constants.scale;
@@ -1692,7 +1692,7 @@ bool RayTracing::TraceBounce(IDeviceContext* context, ReflectConstants& constant
   return true;
 }
 
-// D-next-17: the shadows from above, into shadow_view_ (the view's size): what its color is multiplied by.
+// D-next-20: the shadows from above, into shadow_view_ (the view's size): what its color is multiplied by.
 bool RayTracing::TraceShadows(IDeviceContext* context, ReflectConstants& constants, ITextureView* color,
                               ITextureView* depth) {
   const uint32_t most_width = (constants.size[0] + 1) / 2, most_height = (constants.size[1] + 1) / 2;

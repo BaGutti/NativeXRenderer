@@ -334,7 +334,7 @@ bool Dust::Initialize(IRenderDevice* device) {
   }
   Set(place_srb_, SHADER_TYPE_COMPUTE, "DustConstants", constants_);
   Set(place_srb_, SHADER_TYPE_COMPUTE, "Motes", motes_->GetDefaultView(BUFFER_VIEW_UNORDERED_ACCESS));
-  REXLOG_INFO("[native_x_renderer] dust in the main 3D view's lights (D-next-22)");
+  REXLOG_INFO("[native_x_renderer] dust in the main 3D view's lights (D-next-25)");
   return true;
 }
 
@@ -405,7 +405,7 @@ bool Smoke::Initialize(IRenderDevice* device) {
     return false;
   }
   Set(srb_, SHADER_TYPE_COMPUTE, "DustConstants", constants_);
-  REXLOG_INFO("[native_x_renderer] smoke in the main 3D view's light beams (D-next-23)");
+  REXLOG_INFO("[native_x_renderer] smoke in the main 3D view's light beams (D-next-26)");
   return true;
 }
 

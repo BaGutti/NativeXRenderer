@@ -157,13 +157,13 @@ class DrawPath {
   void SetCameraVote(bool on) { camera_vote_on_ = on; }
   // D178: the ambient occlusion's camera, from the view's start on: of the draws of the output's size that test or
   // write depth with a perspective matrix that is a camera a game draws with (AmbientOcclusion::CameraFromMatrix), the
-  // one most of them have (D-next-24). False until one is found in the view.
+  // one most of them have (D-next-27). False until one is found in the view.
   void SetViewCameraWanted(bool on) { view_camera_wanted_ = on; }
   // Guest memory's mirror ready to be read outside a draw.
   void PrepareMemoryForRead();
-  // D-next-12: the main view's draws that write depth are added to this scene (null: none).
+  // D-next-15: the main view's draws that write depth are added to this scene (null: none).
   void SetRayTracing(RayTracing* scene) { ray_tracing_ = scene; }
-  // D-next-22: the main view's draws that write depth vote for the world's camera here (null: none).
+  // D-next-25: the main view's draws that write depth vote for the world's camera here (null: none).
   void SetWorldVote(WorldVote* vote) { world_vote_ = vote; }
   bool view_camera(AmbientOcclusion::Camera& camera, float& z_min, float& z_max) const {
     const ViewCamera* most = nullptr;
@@ -222,7 +222,7 @@ class DrawPath {
   void SetTexelOffsetConstants(const Profile::TexelOffsetConstants* constants, uint32_t count) {
     texel_offset_constants_ = std::span(constants, count);
   }
-  void SetSpecularMap(const Profile::SpecularMap& map) { specular_map_ = map; }  // D-next-15
+  void SetSpecularMap(const Profile::SpecularMap& map) { specular_map_ = map; }  // D-next-18
   // Draws the motion of the kept draws into `motion` (kMotionVectorFormat), where their depth equals
   // `depth`'s (the depth-stencil view of the main view's depth target), over the camera's motion. Returns
   // how many were drawn. Binds its own targets (the next draw binds its own again).
@@ -304,7 +304,7 @@ class DrawPath {
                                            rex::gpu::SPIRVShader& pixel_shader, uint64_t pixel_modification);
   // Keeps a draw that moved for DrawObjectMotion (D48).
   struct MotionDraw;
-  // D-next-12: this draw into the ray tracing's scene.
+  // D-next-15: this draw into the ray tracing's scene.
   void AddToScene(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                   const rex::gpu::PrimitiveProcessor::ProcessingResult& primitives, Diligent::IBuffer* index_buffer,
                   uint64_t index_offset, Diligent::VALUE_TYPE index_type, bool shiny,
@@ -394,7 +394,7 @@ class DrawPath {
   Mat4d scene_start_matrix_{};
   float scene_start_z_[2] = {0.0f, 1.0f};
   float view_lod_bias_ = 0.0f;  // D178
-  // D178: the view's cameras by their planes, each its first draw's, with the draws that have them (D-next-24).
+  // D178: the view's cameras by their planes, each its first draw's, with the draws that have them (D-next-27).
   struct ViewCamera {
     AmbientOcclusion::Camera camera{};
     float z[2] = {0.0f, 1.0f};

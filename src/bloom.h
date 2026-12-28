@@ -1,4 +1,4 @@
-// NativeXRenderer - the bloom spread as through a lens (internal, D-next-26).
+// NativeXRenderer - the bloom spread as through a lens (internal, D-next-29).
 //
 // A game's bloom is blurred at a fixed small size (320x180 on the console) with a few taps, and its composite enlarges
 // it: a short halo with visible steps. Here that picture is spread further, over five sizes and in linear light, so that

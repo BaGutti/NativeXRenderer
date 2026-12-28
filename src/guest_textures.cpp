@@ -503,7 +503,7 @@ ITextureView* GuestTextures::GetView(uint32_t fetch_constant, xenos::FetchOpDime
       binding->key.dimension == xenos::DataDimension::k2DOrStacked &&
       GetHostFormat(binding->key).swizzle == REXGPU_SWIZZLE_RGBA) {
     if (ITextureView* replacement = replacements_->Find(*texture->base_hash)) return replacement;
-    // D-next-25: a pack's texture. One sampled without its mips takes a level near its own size.
+    // D-next-28: a pack's texture. One sampled without its mips takes a level near its own size.
     const bool base_only = registers_.GetTextureFetch(fetch_constant).mip_filter == xenos::TextureFilter::kBaseMap;
     if (ITextureView* hd = hd_textures_.Find(*texture->base_hash, base_only ? binding->key.GetWidth() : 0)) return hd;
   }

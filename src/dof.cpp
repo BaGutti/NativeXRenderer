@@ -225,7 +225,7 @@ bool DepthOfField::Initialize(IRenderDevice* device) {
   }
   Set(halve_srb_, SHADER_TYPE_COMPUTE, "DofConstants", constants_);
   Set(gather_srb_, SHADER_TYPE_COMPUTE, "DofConstants", constants_);
-  REXLOG_INFO("[native_x_renderer] depth of field of its own in place of the game's (D-next-24)");
+  REXLOG_INFO("[native_x_renderer] depth of field of its own in place of the game's (D-next-27)");
   return true;
 }
 

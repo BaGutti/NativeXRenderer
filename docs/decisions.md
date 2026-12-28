@@ -7276,7 +7276,7 @@ source project. The vendored third-party code keeps its licenses; versions publi
 **Alternatives:** MPL 2.0 (closed games could use it, publishing only their changes to its files); Apache 2.0 with a
 `NOTICE` (credit only).
 
-## D-next-9 — Linux: the SDK's SDL window, on X11 or Wayland (2026-12-25, Parker Rowe; BaGutti)
+## D-next-12 — Linux: the SDK's SDL window, on X11 or Wayland (2026-12-25, Parker Rowe; BaGutti)
 
 **Context:** Vulkan through DiligentCore kept Linux possible, and the SDK has run there since 0.13. What stopped the
 library was a handful of Windows calls: guest memory, thread names and ids, the Vulkan loader, the window's size.
@@ -7291,7 +7291,7 @@ the menus. Not tried: NVIDIA, Intel, another desktop, HDR; Windows with these ch
 
 **Revisit:** if a game needs DLSS or FSR 3.1 on Linux.
 
-## D-next-10 — The first swap chain at the fullscreen size (2026-12-25, BaGutti)
+## D-next-13 — The first swap chain at the fullscreen size (2026-12-25, BaGutti)
 
 **Symptom:** on Hyprland a fullscreen game at 1920x1080 was drawn at 1280x720 and enlarged.
 
@@ -7308,7 +7308,7 @@ been shown.
 
 **Revisit:** if the render scale follows the output while the game runs.
 
-## D-next-11 — The swap chain released with the title on Linux (2026-12-25, BaGutti)
+## D-next-14 — The swap chain released with the title on Linux (2026-12-25, BaGutti)
 
 **Symptom:** a crash as the game closed, inside the Vulkan driver.
 
@@ -7320,7 +7320,7 @@ presented after it.
 
 **Results:** exit code 0 in every start since, on Wayland and on X11.
 
-## D-next-12 — The scene rebuilt for ray tracing, seen in a debug view (2026-12-25, BaGutti)
+## D-next-15 — The scene rebuilt for ray tracing, seen in a debug view (2026-12-25, BaGutti)
 
 **Question:** can the renderer give a ray the game's scene, with nothing known about the game? Shadows, occlusion and
 reflections by ray tracing all need that first.
@@ -7344,18 +7344,18 @@ interval stayed at 6.06 ms (165 FPS, the display's limit) with it on and off.
 
 **Limits:** alpha-tested triangles are solid to a ray. Only what the game draws for the view is in the scene: nothing
 behind the camera or culled. Draws that sample textures for their vertices are left out. With a view split over two
-frames (D159) the scene is not complete, so no effect with rays runs there (D-next-13 to D-next-17: the ambient
-occlusion comes from the depth alone), nor the dust and the smoke (D-next-22, D-next-23): the log says `0 views` while
+frames (D159) the scene is not complete, so no effect with rays runs there (D-next-16 to D-next-20: the ambient
+occlusion comes from the depth alone), nor the dust and the smoke (D-next-25, D-next-26): the log says `0 views` while
 the settings are on. A game with such a split has to draw its whole scene in each frame for them. In the menus most rays stop nearer than the game's depth, not
 looked into. Not tested on Windows, on NVIDIA or Intel, or in another game.
 
-## D-next-13 — The ambient occlusion with rays through the view's scene (2026-12-25, BaGutti)
+## D-next-16 — The ambient occlusion with rays through the view's scene (2026-12-25, BaGutti)
 
 **Symptom:** the ambient occlusion (D178) knows only the view's depth: it misses what a nearer object hides and what
 faces away, so shelves, pillars and boxes get little or none where they touch something.
 
 **Decision:** `ao_rays` (0, off, by default; 1-32 rays a pixel; the number read at startup) adds rays through
-D-next-12's scene to the occlusion's main pass: cosine-distributed, as long as the occlusion's radius, each hit weighted by its distance as
+D-next-15's scene to the occlusion's main pass: cosine-distributed, as long as the occlusion's radius, each hit weighted by its distance as
 the slices' samples are. The denoise, the half resolution, the bright and translucent rules stay the same.
 
 - Triangles cut out by their alpha are not in the scene: a ray would find a fence solid, and black patches appeared
@@ -7367,22 +7367,22 @@ the slices' samples are. The denoise, the half resolution, the bright and transl
   `AmbientOcclusionRaysReady()` tells a game's menu.
 - No shadows from the game's lights: the renderer does not know them, and a surface's color already holds their light.
 
-**Results** (as D-next-12's; `ao` ultra at half resolution, 8 rays): the occlusion went from 0.4 to 1.9-2.3 ms, the
+**Results** (as D-next-15's; `ao` ultra at half resolution, 8 rays): the occlusion went from 0.4 to 1.9-2.3 ms, the
 structure 0.6 to 1.1 ms. The frame interval stayed at 6.06 ms (165 FPS, the display's limit). In the multiplier's view
 (`ao_debug`) the difference is large; in the image it is moderate, and dark scenes get a little darker.
 
 **Limits:** not tested on Windows, on NVIDIA or Intel, or in another game; geometry the game culls does not occlude.
 
-## D-next-14 — The floor's reflections with rays through the view's scene (2026-12-25, BaGutti)
+## D-next-17 — The floor's reflections with rays through the view's scene (2026-12-25, BaGutti)
 
-**Symptom:** the game's stages have no reflections of the band, the lights or the screens in the floor. D-next-13's
+**Symptom:** the game's stages have no reflections of the band, the lights or the screens in the floor. D-next-16's
 occlusion is hard to see in a dark concert; a floor that reflects is not.
 
 **Decision:** `reflections` (0, off, by default; the strength, 1 a wet floor's) adds, at the main 3D view's end, before
 the game's post-processing, what the floor mirrors. A ray to each pixel finds its triangle's normal; where it points up
 in the world, two rays leave mirrored, a little rough, up to 60 units. Two edge-aware blurs, then a screen blend.
 
-- What a ray hits has no material in D-next-12's scene, only its place. Its color is the view's own where the view shows
+- What a ray hits has no material in D-next-15's scene, only its place. Its color is the view's own where the view shows
   that point (its depth agrees), so it has the game's light, haze and particles.
 - That alone was almost black: from a floor most rays go to what is above the picture. The view's colors are kept by
   their place in the world, in a hash table of cells of 0.12 and 0.6 units (a million, 16 MiB), a pixel in sixteen each
@@ -7391,7 +7391,7 @@ in the world, two rays leave mirrored, a little rough, up to 60 units. Two edge-
 - The world's camera, which gives its up and the cells' places, is the matrix most of the view's draws have.
 - The highway and what is cut out by its alpha are not in the scene and get no reflections; neither do cut-outs appear
   in them. The renderer knows no materials: earth reflects as polished wood does.
-- Turned off and on while the game runs as D-next-13's rays are; `ReflectionsReady()` tells a game's menu.
+- Turned off and on while the game runs as D-next-16's rays are; `ReflectionsReady()` tells a game's menu.
   `ray_tracing_debug` = reflections shows them alone.
 
 **Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock): 0.6 to 0.9 ms of the graphics card a view, 1.8 ms
@@ -7401,9 +7401,9 @@ lit screens or columns behind the band; slight on white carpets and on earth.
 **Limits:** not tested on Windows, on NVIDIA or Intel, or in another game. A band member seen from behind may be
 reflected with the color of another side, and one who moved, for a while, where they were seen.
 
-## D-next-15 — Shiny materials reflect too: leather, metal, instruments (2026-12-26, BaGutti)
+## D-next-18 — Shiny materials reflect too: leather, metal, instruments (2026-12-26, BaGutti)
 
-**Symptom:** with D-next-14 only floors reflect. A leather suit, the spikes of a jacket or a drum kit in front of a lit
+**Symptom:** with D-next-17 only floors reflect. A leather suit, the spikes of a jacket or a drum kit in front of a lit
 screen stayed as they were. The player who tried it also wanted the floor's reflections a little stronger.
 
 **Decision:** the same rays leave from what the game's own materials say is shiny:
@@ -7425,16 +7425,16 @@ screen stayed as they were. The player who tried it also wanted the floor's refl
 1.5 ms of the graphics card a frame, 3.7 to 4.3 ms a frame in all with the occlusion's rays. On an imported GH III
 character, the leather suit, gloves and boots are marked and the skin and hair are not; so are another's spikes.
 
-**Limits:** those of D-next-14. A material with neither a cube map nor a specular map the profile names does not
+**Limits:** those of D-next-17. A material with neither a cube map nor a specular map the profile names does not
 reflect. Cloth painted with a high specular value gets a satin look. The map is drawn without the game's alpha test.
 
-## D-next-16 — Light that bounces (2026-12-26, BaGutti)
+## D-next-19 — Light that bounces (2026-12-26, BaGutti)
 
 **Symptom:** a stage's lit columns, screens and floors shine, but nothing beside them takes their color: a black wall
 next to a green screen stays black.
 
 **Decision:** `bounced_light` (0, off, by default; the strength) adds, at the main 3D view's end, what each surface gets
-from the others around it, with D-next-14's rays and its memory of the places' colors.
+from the others around it, with D-next-17's rays and its memory of the places' colors.
 
 - At half the view's size, a pixel sends a ray around its triangle's normal. One ray is mostly noise: the light is
   averaged over up to 24 views, found again by its place in the world and its depth. A place seen a while sends one
@@ -7453,15 +7453,15 @@ takes 4.9 to 6.1 ms a frame and stays at 165 FPS but in the song's first shots (
 Heilm's Keep stays there too but in its heaviest shot: 155 to 160 on average with it in one run and 140 in another, 160
 without. Alone it works as well.
 
-**Limits:** those of D-next-14. The light follows a flash some 0.15 to 0.3 s late. Faces are lit by their triangles.
+**Limits:** those of D-next-17. The light follows a flash some 0.15 to 0.3 s late. Faces are lit by their triangles.
 
-## D-next-17 — Ray-traced shadows (2026-12-26, BaGutti)
+## D-next-20 — Ray-traced shadows (2026-12-26, BaGutti)
 
 **Symptom:** the game's shadow map darkens each character by itself only, and the floor shows the band as blurred
 silhouettes inside the spotlights. Drums, instruments, stands and speakers cast nothing.
 
 **Decision:** `ray_shadows` (0, off, by default; the strength, up to 1.5) darkens, at the main 3D view's end, what two
-lights over the stage do not reach, by rays through D-next-12's scene.
+lights over the stage do not reach, by rays through D-next-15's scene.
 
 - The lights are the renderer's. The game's shadow map has one of its own for each character, always before them, so
   there is none to take for a whole stage. These have fixed directions in the world, one on either side of the band: a
@@ -7478,10 +7478,10 @@ lights over the stage do not reach, by rays through D-next-12's scene.
 `reflections` 1, `bounced_light` 1): 0.2 to 0.5 ms a frame. Everpop Awards takes 4.9 to 6.7 ms, over the 6.06 of 165 FPS
 in its two heaviest shots, one of which is there without the shadows too (6.4). Will Heilm's Keep takes 4.1 to 6.1.
 
-**Limits:** those of D-next-14: what is cut out by its alpha (hair, a microphone's stand) casts none. The lights do not
+**Limits:** those of D-next-17: what is cut out by its alpha (hair, a microphone's stand) casts none. The lights do not
 follow the game's own.
 
-## D-next-18 — Reflections sharp near what they mirror (2026-12-26, BaGutti)
+## D-next-21 — Reflections sharp near what they mirror (2026-12-26, BaGutti)
 
 **Symptom:** the filter that takes the rays' noise away was as wide for a boot on the floor as for the roof over it.
 
@@ -7489,7 +7489,7 @@ follow the game's own.
 went, and the filter takes no more than half of that. Three rays a pixel instead of two were tried: dearer
 and no different to see, so there are still two.
 
-## D-next-19 — The rays cost a quarter less: no far geometry, one reflection ray (2026-12-26, BaGutti)
+## D-next-22 — The rays cost a quarter less: no far geometry, one reflection ray (2026-12-26, BaGutti)
 
 **Symptom:** with all the ray tracing on, the heaviest shots took more than the 6.06 ms of 165 FPS and fell to some 140.
 
@@ -7498,7 +7498,7 @@ and no different to see, so there are still two.
   that makes their corners not a number. Built fast, the structure sorts the triangles by their place in the box around
   them all: one skyline far away and a stage takes a few places of it, so every ray tests much more. A reflection's ray
   reaches 60 units, so a floor up to 20 away loses nothing; farther ones, what is over 80 from the camera.
-- One reflection ray a pixel instead of two: the filter (D-next-14, D-next-18) takes the noise of either.
+- One reflection ray a pixel instead of two: the filter (D-next-17, D-next-21) takes the noise of either.
 - `gpu_passes` tells the parts of the reflections apart (shadows, bounced light, materials, rays, filter).
 
 **Tried and left:** the structure built for fast tracing made the rays 40 % cheaper but took 2.0 ms instead of 0.45;
@@ -7514,14 +7514,14 @@ occlusion rays instead of 8, 0.4 ms, but the image changes.
   Everpop Awards from 159 (139) to 163 (156), whose heaviest shots still take 6.3 to 6.4 ms.
 - The image: outside the menu, no more different from the one before than two shots of the same are.
 
-**Limits:** those of D-next-14.
+**Limits:** those of D-next-17.
 
-## D-next-20 — What is cut out by its alpha is lit too (2026-12-26, BaGutti)
+## D-next-23 — What is cut out by its alpha is lit too (2026-12-26, BaGutti)
 
 **Symptom:** an imported character's ripped jeans looked like trousers of two parts: blue at the knees, nearly black
 above and below them, and only with the ray tracing on.
 
-**Cause:** the scene leaves out the draws cut out by their alpha (D-next-13), whose holes a ray would find solid. The
+**Cause:** the scene leaves out the draws cut out by their alpha (D-next-16), whose holes a ray would find solid. The
 bounced light and the shadows take a pixel's normal from the scene's triangle at its depth, so those draws got neither.
 The jeans are cut out and stayed as the game drew them; the opaque legs under them, seen through the holes, were lit.
 
@@ -7529,7 +7529,7 @@ The jeans are cut out and stayed as the game drew them; the opaque legs under th
 beside it, on each axis the nearer one's. The scene is the same: a cut-out draw still casts no ray-traced shadow and is
 in no reflection.
 
-What a surface gives back (D-next-16) was nearly the same for black leather as for white cloth: over a bright floor a
+What a surface gives back (D-next-19) was nearly the same for black leather as for white cloth: over a bright floor a
 whole band turned one flat color, and the jeans with it. A dark surface now gives back in proportion: of the bounced
 light, one of 0.03 takes a third of what it did, one of 0.5 nine tenths.
 
@@ -7539,12 +7539,12 @@ FPS (the worst 600 frames, 164; one run).
 
 **Limits:** a surface the game leaves in the dark is taken for a dark one, and gets less of the bounced light.
 
-## D-next-21 — Faces: no more color than the light has, no light through the lips (2026-12-26, BaGutti)
+## D-next-24 — Faces: no more color than the light has, no light through the lips (2026-12-26, BaGutti)
 
 **Symptom:** faces too saturated under colored lights, and light inside open mouths.
 
 **Decision:**
-- The bounced light's colors, 1.6 times as strong since D-next-16 for gray walls and floors to show them, are so only
+- The bounced light's colors, 1.6 times as strong since D-next-19 for gray walls and floors to show them, are so only
   on what is gray in the view. What has a color of its own, as skin, multiplies the light's by it already.
 - A bounce nearer than 0.15 units fades, to nothing at 0.03. The view's color is taken for what a ray meets within 0.08
   units of the view's depth, so the inside of a lip had the lit skin's outside.
@@ -7556,7 +7556,7 @@ before and 22.3 % now.
 **Limits:** the game lights a mouth's inside with no shadow of the lips, which this leaves as it is. No shot of a mouth
 lit by the rays alone was caught to compare.
 
-## D-next-22 — Dust in the lights (2026-12-26, BaGutti)
+## D-next-25 — Dust in the lights (2026-12-26, BaGutti)
 
 **Decision:** `dust` (0, off, by default; the strength, 1 as measured, up to 3) adds motes that float in the air of the
 main 3D view, at its end, before the game's post-processing blurs and glows them with the rest.
@@ -7566,7 +7566,7 @@ main 3D view, at its end, before the game's post-processing blurs and glows them
   but where the view is lit, so is the air. In the dark there is no dust, and over a white screen it is not seen.
 - The view's depth hides those behind something. Under 2 units from the camera they fade, and no mote is wider than
   0.5 % of the view's height: a long lens made balls of them.
-- The world's camera is the one most of the view's draws have (D-next-14), counted for the dust alone, so it needs
+- The world's camera is the one most of the view's draws have (D-next-17), counted for the dust alone, so it needs
   neither the ray tracing nor a card that has it.
 
 **Results** (RX 9070 XT, RADV, 1920x1080, GH: Warriors of Rock): under 0.06 ms a frame, the least `gpu_passes` lists.
@@ -7574,7 +7574,7 @@ main 3D view, at its end, before the game's post-processing blurs and glows them
 **Limits:** the game blurs by the depth of what is behind a mote, not by the mote's own. Temporal upscalers get no
 motion for them. The second frame of a view drawn over two (D159) adds none.
 
-## D-next-23 — Smoke in the light beams (2026-12-27, BaGutti)
+## D-next-26 — Smoke in the light beams (2026-12-27, BaGutti)
 
 **Decision:** `smoke` (0, off, by default; the strength, 1 as measured, up to 1.5) gives the light in the air of the
 main 3D view the thick and thin places of a smoke that rises through the venue. The beams of the game are smooth cones.
@@ -7591,7 +7591,7 @@ main 3D view the thick and thin places of a smoke that rises through the venue. 
 **Limits:** a translucent draw that is not light, a sprite or a glass, gets it too. No light is added where the game has
 none.
 
-## D-next-24 — The depth of field through a lens (2026-12-27, BaGutti)
+## D-next-27 — The depth of field through a lens (2026-12-27, BaGutti)
 
 **Decision:** `depth_of_field` (0, the game's own, by default; 1 as wide as the game's blur, up to 2) blurs the finished
 scene's copy at the output's resolution, for a game that gives the shot's focus (`BlurBackground`, from its hook) and
@@ -7617,7 +7617,7 @@ leaves its own blur out of its composite while the call returns true.
 few objects (5 of some 400 draws) with a projection of their own, planes at 0.3 and 30 for 0.1 and 500, and in some
 frames one of them comes first: everything was then read as far and the whole picture blurred for that frame.
 
-## D-next-25 — Packs of HD textures, read as they are drawn (2026-12-27)
+## D-next-28 — Packs of HD textures, read as they are drawn (2026-12-27)
 
 **Decision:** `native_x_renderer_hd_textures` (off by default, at once while the game runs) draws the game's textures
 from a pack, `native_x_renderer_hd_textures_folder`: BC7 DDS files with their mips, named by D176's hash
@@ -7639,7 +7639,7 @@ textures took 8.6 s and some 2.3 GB more memory. GH Warriors of Rock with its im
 **Limits:** D176's: flat DXT textures with the guest's components only, so not the normal maps (DXN). The first frames
 of a texture are the game's own.
 
-## D-next-26 — The bloom spread as through a lens (2026-12-27)
+## D-next-29 — The bloom spread as through a lens (2026-12-27)
 
 **Decision:** `native_x_renderer_bloom` (0, the game's own, by default; 1 as measured, up to 2) takes the picture the
 game's composite adds to the scene and gives the composite another in its place, for a game whose hook says when it is
@@ -7653,7 +7653,7 @@ ready (`SpreadBloom`, right after the bloom's passes: their last resolve is that
 - What the game takes for bright, its colors and its strength stay the game's.
 - `ResolvedTextures::ShowInstead`: what samples a resolved texture gets another view, until its next resolve.
 
-## D-next-27 — The heavy shots keep the frame rate: fewer rays while they last (2026-12-27)
+## D-next-30 — The heavy shots keep the frame rate: fewer rays while they last (2026-12-27)
 
 **Symptom:** with all the effects on at 165 Hz (RX 9070 XT, 3.2 GHz and its whole 329 W), a shot that takes more than
 the 6.06 ms of a refresh is shown for two: a session in an imported Las Vegas averaged 145 FPS, its windows of 600
@@ -7680,7 +7680,7 @@ frames between 114 and 165, the graphics card at 6 to 6.8 ms in the slow ones.
 
 **Limits:** in a venue near the limit throughout, the fewer rays are what is mostly seen.
 
-## D-next-28 — The light above white: the main 3D view in floats (2026-12-27)
+## D-next-31 — The light above white: the main 3D view in floats (2026-12-27)
 
 **Symptom:** GH: Warriors of Rock draws its scene in `k_8_8_8_8`. Its shaders write more than white (stage lamps 2 to 8
 times, a lit drum riser 1.1 to 1.5), its beams and flares add up on top, and the target cuts it all: lamps of every
@@ -7706,10 +7706,10 @@ color are the same white, a flare is a flat patch.
 - 5.56 and 5.82 ms of graphics card a frame in a still shot. In play it held 165 FPS.
 - 493 patched shaders, all valid for `spirv-val`.
 
-**Limits:** white itself comes out a little below (0.93). With the reduced targets of an upscaling mode since D-next-30.
+**Limits:** white itself comes out a little below (0.93). With the reduced targets of an upscaling mode since D-next-33.
 HDR output is another matter: this stays within the 8 bits the game's screen effects work in.
 
-## D-next-29 — AMD FSR 4 on Linux, behind the `fsr_*` modes (2026-12-27)
+## D-next-32 — AMD FSR 4 on Linux, behind the `fsr_*` modes (2026-12-27)
 
 **Symptom:** the `fsr_*` modes load AMD's Windows library (D116). On Linux they were not in the build, and SMAA is the
 only antialiasing: it leaves dotted what is thinner than a pixel (a lace sleeve, the stage's painted lines, cables).
@@ -7720,8 +7720,8 @@ Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor
 - Not fetched nor built here: `NATIVE_X_RENDERER_FSR4_LIBRARY` names one, copied beside the executable. Asked at startup
   whether it runs on the GPU; SMAA where it is missing or does not.
 - The jitter, the motion vectors and the place in the frame are D116's. The view's end brings the scene in floats
-  (D-next-28) to 8 bits before it, so `highlights` works with `fsr_native`
-  (with the modes that upscale since D-next-30).
+  (D-next-31) to 8 bits before it, so `highlights` works with `fsr_native`
+  (with the modes that upscale since D-next-33).
 - The device enables what its shaders need, only with an `fsr_*` mode and as the GPU has it: 8-bit float cooperative
   matrices (RDNA 4), integer dot products (the network for other GPUs), the Vulkan memory model, variable pointers,
   subgroup size control, 8 and 16-bit types, extended storage image formats.
@@ -7730,18 +7730,18 @@ Windows library (FSR SDK 2.4.0). AMD has no Linux library, and neither makes nor
 - `fsr_native` against SMAA in still shots: the dotted lines are whole and the cables smooth. No trails seen on hair,
   hands or dust in shots of a song playing, motion blur off.
 - About 0.45 ms of graphics card a frame more than SMAA in a still shot (its own pass, 0.47). In play it held 162 to
-  165 FPS at a limit of 165, with the lighter rays (D-next-27) at work in every frame instead of in most.
+  165 FPS at a limit of 165, with the lighter rays (D-next-30) at work in every frame instead of in most.
 - `fsr_quality` (from 1280x720) held 165 FPS.
 - The network for other GPUs (INT8, forced with `FSR4UP_INT8=i8`) looks right on this one too, at about 153 FPS.
 
 **Limits:** tried on this GPU alone. No frame generation.
 
-## D-next-30 — The light above white with an upscaling mode (2026-12-27)
+## D-next-33 — The light above white with an upscaling mode (2026-12-27)
 
-**Symptom:** `highlights` (D-next-28) turned itself off with every mode that draws the 3D view smaller.
+**Symptom:** `highlights` (D-next-31) turned itself off with every mode that draws the 3D view smaller.
 
 **Decision:** `RenderTargets::Kind::kReducedExtended`, the scene's color surface at the reduced scale (D49) and in
-floats. At the view's end the pass of D-next-28 writes it into the usual reduced target, before the upscaler or the
+floats. At the view's end the pass of D-next-31 writes it into the usual reduced target, before the upscaler or the
 spatial filter takes that one. Only in the reduced targets: what a frame draws outside its view stays in 8 bits.
 
 **Results** (RX 9070 XT, all the effects on): Las Vegas and the awards show with `fsr_quality`, Las Vegas with a
@@ -7751,7 +7751,7 @@ for one window at 153.
 **Limits:** a `resolution_scale` of 2 (2560x1440) with `fsr_quality` (from 1706x960), shown on a 1920x1080 screen, came
 out no sharper than `fsr_native` at 1920x1080 in the same shot; `fsr_native` at 2560x1440 ran at about 128 FPS.
 
-## D-next-31 — FSR's upscale queued as the draws are, not a stop for the record thread (2026-12-27, BaGutti)
+## D-next-34 — FSR's upscale queued as the draws are, not a stop for the record thread (2026-12-27, BaGutti)
 
 **Symptom:** at 165 Hz with FSR 4 an imported Las Vegas averaged 160 FPS, while the graphics card was over a frame's
 6.06 ms in 33 of 2998 frames only; with SMAA it held 165. The upscaler was a synchronization point of the record queue
@@ -7771,7 +7771,7 @@ runs of each build in turns, a 2D game open beside them):
 
 **Limits:** DLSS keeps the stop; it was not tried, for lack of an NVIDIA card.
 
-## D-next-32 — What is drawn again after an upscaled view, tested with a tolerance (2026-12-27, BaGutti)
+## D-next-35 — What is drawn again after an upscaled view, tested with a tolerance (2026-12-27, BaGutti)
 
 **Symptom:** with any mode that draws the 3D view smaller (`fsr_quality`, `fsr_performance`, a `scene_scale` of 0.67
 with SMAA) GH: Warriors of Rock's lamps shone about 28 % less than at the render scale, on the lamp and around it.
@@ -7793,13 +7793,13 @@ that many pixels towards the viewer: the farthest a nearest value can be, half a
 **Limits:** a draw that tests for equality alone gets nothing: none was seen after the view in this game. An object less
 than the bias behind another would show through it in what is drawn after the view; none was seen.
 
-## D-next-33 — The ray tracing's quality in four levels, chosen or found (2026-12-28, BaGutti)
+## D-next-36 — The ray tracing's quality in four levels, chosen or found (2026-12-28, BaGutti)
 
-**Symptom:** the ray tracing's settings turn effects on and off, not down. D-next-27's one step (half the occlusion's
+**Symptom:** the ray tracing's settings turn effects on and off, not down. D-next-30's one step (half the occlusion's
 and the reflections' rays) is not enough for the first cards with ray tracing.
 
 **Decision:** `ray_quality`, which can change while the game runs:
-- `ultra`: all. `high`: D-next-27's lighter rays. `medium`: also the bounced light and the shadows with a place every
+- `ultra`: all. `high`: D-next-30's lighter rays. `medium`: also the bounced light and the shadows with a place every
   four pixels on both axes instead of two. `low`: also a quarter of the occlusion's rays and of the reflections'.
 - The bounced light's and the shadows' textures keep the size of the finer scale, and the coarser one uses a corner of
   them: what the last views averaged is read with the scale they had, so that a change of level does not flash.

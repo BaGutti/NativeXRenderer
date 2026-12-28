@@ -16,7 +16,7 @@ using namespace Diligent;
 
 namespace {
 
-// D-next-12: the ray tracing reads the index buffers in a compute shader.
+// D-next-15: the ray tracing reads the index buffers in a compute shader.
 void ReadableByShaders(BufferDesc& desc) {
   if (!RayTracing::Wanted()) return;
   desc.BindFlags |= BIND_SHADER_RESOURCE;
