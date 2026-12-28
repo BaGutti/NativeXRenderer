@@ -57,6 +57,7 @@ that line.
   fsr4up-vk builds beside the game (`NATIVE_X_RENDERER_FSR4_LIBRARY`); SMAA without it or on a GPU that cannot run it
   (D-next-29).
 - `highlights` with the upscaling modes too: the 3D view's reduced target in floats (D-next-30).
+- FSR no longer stops the renderer's thread in the middle of each frame (D-next-31).
 - `highlights` (off by default): the main 3D view drawn in floats instead of the game's 8 bits, so that what is brighter
   than white keeps its shape and its color, brought back below white at the view's end (D-next-28). Not with an
   upscaling mode yet.

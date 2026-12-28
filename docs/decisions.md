@@ -7750,3 +7750,23 @@ for one window at 153.
 
 **Limits:** a `resolution_scale` of 2 (2560x1440) with `fsr_quality` (from 1706x960), shown on a 1920x1080 screen, came
 out no sharper than `fsr_native` at 1920x1080 in the same shot; `fsr_native` at 2560x1440 ran at about 128 FPS.
+
+## D-next-31 — FSR's upscale queued as the draws are, not a stop for the record thread (2026-12-27, BaGutti)
+
+**Symptom:** at 165 Hz with FSR 4 an imported Las Vegas averaged 160 FPS, while the graphics card was over a frame's
+6.06 ms in 33 of 2998 frames only; with SMAA it held 165. The upscaler was a synchronization point of the record queue
+(D154): in the middle of each frame the renderer's thread waited until the record thread had recorded everything
+before it, and then recorded the motion vectors and the motion draws itself. 0.8 ms of its frame, 1.2 in the late ones.
+
+**Decision:** `Upscaler::Apply` pushes its context calls into the queue. With FSR and without frame generation it is
+called without `Sync`: nothing after it needs its result. A failed upscale is known at the next view instead of in the
+same one, which shows one view not antialiased. DLSS and frame generation call it inside `Sync` as before, where
+what is pushed runs at once.
+
+**Results** (RX 9070 XT, Ryzen 5 5600X, 1920x1080, `fsr_quality`, all the effects, Las Vegas, 22 s of a song, three
+runs of each build in turns, a 2D game open beside them):
+- The renderer's thread waited 0.36 to 0.46 ms a frame for the record thread; now 0.001.
+- 162.6, 160.9 and 161.1 FPS before; 163.5, 163.1 and 164.3 after. The worst window's 1 % low 96, 90 and 101 before;
+  112, 111 and 121 after.
+
+**Limits:** DLSS keeps the stop; it was not tried, for lack of an NVIDIA card.

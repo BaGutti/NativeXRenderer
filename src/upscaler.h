@@ -24,6 +24,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -37,6 +38,7 @@
 #include "ShaderResourceBinding.h"
 #include "Texture.h"
 #include "camera_vote.h"
+#include "record_queue.h"
 
 namespace Diligent {
 struct ISuperResolutionFactory;
@@ -94,7 +96,10 @@ class Upscaler {
   // `camera_reprojection`, when given: the camera's reprojection found by the camera vote (D118, column form: last
   // clip = r x this clip), used in place of the one view_projection gives; where both are there, the difference is
   // measured (last_vote_difference_px).
-  bool Apply(Diligent::IDeviceContext* context, Diligent::ITexture* color, Diligent::ITexture* depth,
+  // Its context calls go through `queue` (D153). With FSR, without frame generation's inputs, nothing here needs their
+  // result: they may run later, on the record thread (D-next-31), and a failure is then known at the next view. DLSS
+  // and frame generation: inside the queue's Sync.
+  bool Apply(RecordQueue& queue, Diligent::ITexture* color, Diligent::ITexture* depth,
              Diligent::ITextureView* depth_srv, Diligent::ITexture* output,
              const std::array<float, 16>& view_projection, float z_min, float z_max,
              const std::function<void(Diligent::ITextureView*)>& object_motion,
@@ -166,20 +171,23 @@ class Upscaler {
   }
 
  private:
-  bool EnsureResources(Diligent::ITexture* color, Diligent::ITexture* depth, Diligent::ITexture* output);
+  bool EnsureResources(RecordQueue& queue, Diligent::ITexture* color, Diligent::ITexture* depth,
+                       Diligent::ITexture* output);
   bool InitializeDlss(uint32_t output_width, uint32_t output_height);
   bool InitializeFsr(uint32_t output_width, uint32_t output_height);
   // The view's depth copied as R32_FLOAT into depth_copy_, 0 at the near plane (FSR 3.1 and frame generation's).
   void CopyDepth(Diligent::IDeviceContext* context, Diligent::ITextureView* depth_srv);
   // FSR 3.1: the view's depth copied, then the upscale into output_ (D116).
   bool ApplyFsr(Diligent::IDeviceContext* context, Diligent::ITexture* color, Diligent::ITextureView* depth_srv,
-                const std::array<float, 16>& view_projection, bool reset);
+                const std::array<float, 16>& view_projection, bool reset, float jitter_x, float jitter_y);
+  // After the upscale: DiligentCore's cache cleared, output_ copied to `output`; not `ok`: logged, failed_.
+  void Finish(Diligent::IDeviceContext* context, bool ok, Diligent::ITexture* output);
 
   Diligent::IRenderDevice* device_ = nullptr;
   Diligent::RefCntAutoPtr<Diligent::ISuperResolutionFactory> factory_;
   Diligent::RefCntAutoPtr<Diligent::ISuperResolution> dlss_;
   bool available_ = false;
-  bool failed_ = false;
+  std::atomic<bool> failed_{false};  // set where the upscale runs (D-next-31)
   std::array<uint8_t, 16> variant_{};  // DLSS's variant id (an INTERFACE_ID)
   Mode mode_ = Mode::kDlaa;
   Provider provider_ = Provider::kDlss;

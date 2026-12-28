@@ -2414,16 +2414,19 @@ void UpscaleScene() {
         g_vote_stats.votes += votes;
       }
     }
-    // A synchronization point of the record queue: prepare needs the result, and the upscaler calls back into the
-    // draw path for the motion draws (queued, they run at once inside it).
-    upscaled = output && g_device->queue().Sync([&](IDeviceContext* context) {
-      return g_upscaler.Apply(context, g_scene_color->texture, g_scene_depth->texture, g_scene_depth->srv,
+    auto apply = [&](IDeviceContext* = nullptr) {
+      return g_upscaler.Apply(g_device->queue(), g_scene_color->texture, g_scene_depth->texture, g_scene_depth->srv,
                               output->texture, g_scene_view_projection, g_draw ? g_draw->jittered_z_min() : 0.0f,
                               g_draw ? g_draw->jittered_z_max() : 1.0f, [](ITextureView* motion) {
                                 PassScope pass(PassTimer::kMotion);
                                 if (g_draw) g_draw->DrawObjectMotion(motion, g_scene_depth->view);
                               }, voted ? &vote : nullptr);
-    });
+    };
+    // FSR's operations are queued as the draws' (D-next-31). With DLSS, and for frame generation's inputs, a
+    // synchronization point of the record queue: prepare needs the result, and what is queued inside it (the motion
+    // draws) runs at once.
+    const bool queued = g_upscaler.provider() == Upscaler::Provider::kFsr && !g_frame_generation;
+    upscaled = output && (queued ? apply() : g_device->queue().Sync(apply));
     // D159: for the log, a view over two frames upscaled in its second frame, or a view within one frame.
     if (upscaled && g_pair_views) ++(g_pair_continues ? g_pair_stats.resumed : g_pair_stats.single);
     if (upscaled) g_passes.MarkHeavy();

@@ -436,7 +436,7 @@ void Upscaler::NextFrame() {
   jitter_[1] = Halton(phase, 3) - 0.5f;
 }
 
-bool Upscaler::EnsureResources(ITexture* color, ITexture* depth, ITexture* output) {
+bool Upscaler::EnsureResources(RecordQueue& queue, ITexture* color, ITexture* depth, ITexture* output) {
   if (provider_ == Provider::kFsr) {
     const TextureDesc& color_desc = color->GetDesc();
     const TextureDesc& output_desc = output->GetDesc();
@@ -445,6 +445,7 @@ bool Upscaler::EnsureResources(ITexture* color, ITexture* depth, ITexture* outpu
         output_->GetDesc().Height == output_desc.Height && output_->GetDesc().Format == output_desc.Format) {
       return true;
     }
+    queue.Flush();  // the operations of the views before use the ones there are
     // FSR's own context is made again by its next upscale at these sizes (fsr.cpp).
     motion_ = CreateTexture(device_, "NativeXRenderer motion vectors", color_desc.Width, color_desc.Height,
                             kMotionFormat, BIND_SHADER_RESOURCE | BIND_RENDER_TARGET);
@@ -558,32 +559,48 @@ void Upscaler::CopyDepth(IDeviceContext* context, ITextureView* depth_srv) {
 }
 
 bool Upscaler::ApplyFsr(IDeviceContext* context, ITexture* color, ITextureView* depth_srv,
-                        const std::array<float, 16>& view_projection, bool reset) {
+                        const std::array<float, 16>& view_projection, bool reset, float jitter_x, float jitter_y) {
   CopyDepth(context, depth_srv);
   Fsr::Inputs in;
   in.color = color;
   in.depth = depth_copy_;
   in.motion = motion_;
   in.output = output_;
-  in.jitter_x = jitter_[0];
-  in.jitter_y = jitter_[1];
+  in.jitter_x = jitter_x;
+  in.jitter_y = jitter_y;
   in.reset = reset;
   in.inverted_depth = false;  // the copy is 0 at the near plane, 1 at the far one
   CameraFromViewProjection(view_projection, in.camera_near, in.camera_far, in.fov_y);
   return fsr_->Dispatch(context, in);
 }
 
-bool Upscaler::Apply(IDeviceContext* context, ITexture* color, ITexture* depth, ITextureView* depth_srv,
+void Upscaler::Finish(IDeviceContext* context, bool ok, ITexture* output) {
+  // NGX and FSR record their own compute pipelines and bindings into the command buffer, behind DiligentCore's
+  // back: its cache of what is bound is no longer true (the texture loads also use compute pipelines). The cache is
+  // cleared, the draws that follow bind everything again. The commands stay in the command buffer, submitted with
+  // the frame's (DiligentCore patch 0010, D122: a submission here cost 1.5 % of the renderer thread).
+  context->InvalidateState();
+  if (!ok) {
+    REXLOG_ERROR("[native_x_renderer] {}: the upscale failed; the scene is not antialiased", Name());
+    failed_ = true;
+    return;
+  }
+  CopyTextureAttribs copy{output_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, output,
+                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION};
+  context->CopyTexture(copy);
+}
+
+bool Upscaler::Apply(RecordQueue& queue, ITexture* color, ITexture* depth, ITextureView* depth_srv,
                      ITexture* output, const std::array<float, 16>& view_projection, float z_min, float z_max,
                      const std::function<void(ITextureView*)>& object_motion, const Mat4d* camera_reprojection) {
   if (!available_ || failed_ || !color || !depth || !depth_srv || !output) return false;
-  if (!EnsureResources(color, depth, output)) {
+  if (!EnsureResources(queue, color, depth, output)) {
     REXLOG_ERROR("[native_x_renderer] {}: could not be set up; the scene is not antialiased", Name());
     failed_ = true;
     return false;
   }
   // D164: an evaluation still pending (no frame started since) runs now, before this view's motion vectors replace its.
-  if (pending_valid_) RunPending(context);
+  if (pending_valid_) RunPending(queue.Direct());
   const TextureDesc& desc = color->GetDesc();
   // History is kept only from the frame before: after a frame without the view (menus, loads), DLSS starts
   // again, and the motion vectors are zero. The same when the game asked for it, at a camera cut (D158): the
@@ -641,35 +658,41 @@ bool Upscaler::Apply(IDeviceContext* context, ITexture* color, ITexture* depth, 
   constants.jitter[1] = jitter_[1];
   constants.depth_range[0] = z_min;
   constants.depth_range[1] = z_max != z_min ? z_max : z_min + 1.0f;
-  {
+  ITextureView* motion_rtv = motion_->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  queue.Push([this, constants, motion_rtv, depth_srv, width = desc.Width,
+              height = desc.Height](IDeviceContext* context) {
     void* data = nullptr;
     context->MapBuffer(constants_, MAP_WRITE, MAP_FLAG_DISCARD, data);
     std::memcpy(data, &constants, sizeof(constants));
     context->UnmapBuffer(constants_, MAP_WRITE);
-  }
-  ITextureView* motion_rtv = motion_->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-  context->SetRenderTargets(1, &motion_rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  Viewport viewport;
-  viewport.Width = float(desc.Width);
-  viewport.Height = float(desc.Height);
-  viewport.MaxDepth = 1.0f;
-  context->SetViewports(1, &viewport, 0, 0);
-  context->SetPipelineState(motion_pso_);
-  motion_srb_->GetVariableByName(SHADER_TYPE_PIXEL, "depthTex")->Set(depth_srv);
-  context->CommitShaderResources(motion_srb_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  DrawAttribs draw;
-  draw.NumVertices = 3;
-  context->Draw(draw);
+    ITextureView* target = motion_rtv;
+    context->SetRenderTargets(1, &target, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Viewport viewport;
+    viewport.Width = float(width);
+    viewport.Height = float(height);
+    viewport.MaxDepth = 1.0f;
+    context->SetViewports(1, &viewport, 0, 0);
+    context->SetPipelineState(motion_pso_);
+    motion_srb_->GetVariableByName(SHADER_TYPE_PIXEL, "depthTex")->Set(depth_srv);
+    context->CommitShaderResources(motion_srb_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    DrawAttribs draw;
+    draw.NumVertices = 3;
+    context->Draw(draw);
+  });
   // The objects that moved on their own, over the camera's motion (D48). Not after a reset: DLSS takes no
   // motion then.
   if (!reset && object_motion) object_motion(motion_rtv);
-  context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
-
-  bool ok = false;
   frame_inputs_ = {};
   if (provider_ == Provider::kFsr) {
-    ok = ApplyFsr(context, color, depth_srv, view_projection, reset);
+    queue.Push([this, color, depth_srv, output, view_projection, reset, jitter_x = jitter_[0],
+                jitter_y = jitter_[1]](IDeviceContext* context) {
+      context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+      Finish(context, ApplyFsr(context, color, depth_srv, view_projection, reset, jitter_x, jitter_y), output);
+    });
   } else {
+    IDeviceContext* context = queue.Direct();
+    context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    bool ok = false;
     if (frame_inputs_on_) CopyDepth(context, depth_srv);
 #if NATIVE_X_RENDERER_DLSS
   // D164: late only while the history runs on, so that a new scene's first view never shows the last evaluated image
@@ -705,20 +728,10 @@ bool Upscaler::Apply(IDeviceContext* context, ITexture* color, ITexture* depth, 
   }
   ok = true;
 #endif
+    Finish(context, ok, output);
   }
-  // NGX and FSR record their own compute pipelines and bindings into the command buffer, behind DiligentCore's
-  // back: its cache of what is bound is no longer true (the texture loads also use compute pipelines). The cache is
-  // cleared, the draws that follow bind everything again. The commands stay in the command buffer, submitted with
-  // the frame's (DiligentCore patch 0010, D122: a submission here cost 1.5 % of the renderer thread).
-  context->InvalidateState();
-  if (!ok) {
-    REXLOG_ERROR("[native_x_renderer] {}: the upscale failed; the scene is not antialiased", Name());
-    failed_ = true;
-    return false;
-  }
-  CopyTextureAttribs copy{output_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, output,
-                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION};
-  context->CopyTexture(copy);
+  // Known here when the operations ran at once; on the record thread, at the next view.
+  if (failed_) return false;
 
   if (frame_inputs_on_ && depth_copy_) {
     frame_inputs_.depth = depth_copy_;
