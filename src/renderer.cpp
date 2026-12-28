@@ -1023,6 +1023,10 @@ void PromoteReduced(const HostTarget* upscaled) {
             kind = reduced->depth ? Blitter::Source::kDepthToDepth : Blitter::Source::kColorScaled](
                IDeviceContext* context) { g_blit.Copy(context, srv, kind, from, view, to); });
     full->written = ++g_target_writes;
+    if (full->depth) {
+      full->enlarged = std::max(float(full->width) / float(reduced->width),
+                                float(full->height) / float(reduced->height));
+    }
     if (g_pair_views) {
       full->words_from = reduced->words_from;
       full->words_from_resolve = reduced->words_from_resolve;
@@ -1534,7 +1538,10 @@ void ClearColorRect(HostTarget* target, Blitter::Rect r, const float color[4]) {
 void ClearDepthStencilRect(HostTarget* target, Blitter::Rect r, bool depth, float z, bool stencil, uint8_t s) {
   if (ClipToTarget(*target, r)) {
     CLEAR_DEPTH_STENCIL_FLAGS clear_flags = CLEAR_DEPTH_FLAG_NONE;
-    if (depth) clear_flags |= CLEAR_DEPTH_FLAG;
+    if (depth) {
+      clear_flags |= CLEAR_DEPTH_FLAG;
+      target->enlarged = 1.0f;
+    }
     if (stencil) clear_flags |= CLEAR_STENCIL_FLAG;
     Record([view = target->view, clear_flags, z, s](IDeviceContext* context) {
       context->SetRenderTargets(0, nullptr, view, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

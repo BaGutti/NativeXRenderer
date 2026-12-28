@@ -97,6 +97,9 @@ struct HostTarget {
   bool native = false;   // a reduced copy of the screen, at scale 1 (D127)
   bool extended = false;  // the scene in floats, above white too (D-next-28)
   RenderScale scale;     // host pixels per guest pixel of this target
+  // Depth targets: how many of its pixels one of the depth it holds covers on an axis: more than 1 once the reduced
+  // target's was enlarged into it (PromoteReduced), until its next clear (D-next-32).
+  float enlarged = 1.0f;
   uint64_t last_used = 0;  // the frame it was last drawn to, cleared or resolved from (D52)
   uint64_t written = 0;    // when it was last drawn to or cleared, in the renderer's order of writes (D95)
   // The last frame the game drew into it, and how many frames it has done so with few frames between them (D126).

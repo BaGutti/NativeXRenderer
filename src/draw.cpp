@@ -869,6 +869,15 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     // Xenos path (the larger axis, for more bias rather than less), so the bias stays what the game asked (D92).
     state.slope_scaled_depth_bias =
         slope * xenos::kPolygonOffsetScaleSubpixelUnit * std::max(sized->scale.x, sized->scale.y);
+    // D-next-32: a depth enlarged from the reduced targets differs from the same surface drawn again by up to half a
+    // reduced pixel of its slope on each axis: that much towards the viewer, or it is hidden in stripes by itself.
+    if (depth->enlarged > 1.0f && depth_control.z_enable) {
+      const float nearer = depth_control.zfunc == xenos::CompareFunction::kLessEqual      ? -1.0f
+                           : depth_control.zfunc == xenos::CompareFunction::kGreaterEqual ? 1.0f
+                                                                                          : 0.0f;
+      state.depth_bias += int32_t(nearer) * 4;  // the rounding of a surface with no slope
+      state.slope_scaled_depth_bias += nearer * depth->enlarged;
+    }
   } else {
     state.depth_func = Compare(xenos::CompareFunction::kAlways);
   }

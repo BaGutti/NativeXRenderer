@@ -7770,3 +7770,25 @@ runs of each build in turns, a 2D game open beside them):
   112, 111 and 121 after.
 
 **Limits:** DLSS keeps the stop; it was not tried, for lack of an NVIDIA card.
+
+## D-next-32 — What is drawn again after an upscaled view, tested with a tolerance (2026-12-27, BaGutti)
+
+**Symptom:** with any mode that draws the 3D view smaller (`fsr_quality`, `fsr_performance`, a `scene_scale` of 0.67
+with SMAA) GH: Warriors of Rock's lamps shone about 28 % less than at the render scale, on the lamp and around it.
+
+**Cause:** after its view the game draws the parts that shine again, at the render scale, testing them (less or equal)
+against the view's depth; its glow is made from that picture. That depth is the reduced one, enlarged with the nearest
+value (D49): on a sloped surface it differs from the same surface drawn again, which was hidden by itself in stripes,
+almost half of its pixels.
+
+**Decision:** `HostTarget::enlarged` says how many pixels one of the depth's values covers, from `PromoteReduced` to
+the next clear. A draw that tests "less or equal" ("greater or equal") against such a depth gets a slope-scaled bias of
+that many pixels towards the viewer: the farthest a nearest value can be, half a reduced pixel on each axis.
+
+**Results** (RX 9070 XT, 1920x1080, all the effects on, Club Boson's shot of its red lamps, the same moment):
+- Red of the lamps (97th percentile): 163 to 165 at the render scale. `fsr_quality` 117 to 119 before, 165 after;
+  `fsr_performance` 115 before, 166 after. No stripes in the picture the glow is made from.
+- Las Vegas, Club Boson, Paris and Quebec with `fsr_quality`: 164.3 to 164.8 FPS of 165.
+
+**Limits:** a draw that tests for equality alone gets nothing: none was seen after the view in this game. An object less
+than the bias behind another would show through it in what is drawn after the view; none was seen.
