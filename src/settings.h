@@ -311,9 +311,14 @@ class Settings final : public rex::SettingOwner {
                     "startup it can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
   REX_SETTING(bool, lighter_rays, true,
-              "While the graphics card cannot keep the game's frame rate, half the ambient occlusion's and the "
-                    "reflections' rays (D-next-27); all of them again once it can. For a game that tells its frame "
-                    "rate. False: always all");
+              "While the graphics card cannot keep the game's frame rate, the rays' quality goes down a step at a time "
+                    "from native_x_renderer_ray_quality, and up again once it can (D-next-27, D-next-33). For a game "
+                    "that tells its frame rate. False: always that quality");
+  // renderer.cpp
+  REX_SETTING(std::string, ray_quality, "ultra",
+              "How many rays the ray tracing sends (D-next-33): ultra all; high half the ambient occlusion's and the "
+                    "reflections'; medium also the bounced light and the shadows with a quarter of the places; low a "
+                    "quarter of the occlusion's and the reflections' rays. It can be changed while the game runs");
   // renderer.cpp
   REX_SETTING(f64, dust, 0.0,
               "Dust that floats in the main 3D view's lights (D-next-22), lit by the view's own colors. Its strength, "
@@ -568,6 +573,7 @@ inline constexpr struct {
     {"native_x_renderer_bounced_light", "native_x_renderer.bounced_light"},
     {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
     {"native_x_renderer_lighter_rays", "native_x_renderer.lighter_rays"},
+    {"native_x_renderer_ray_quality", "native_x_renderer.ray_quality"},
     {"native_x_renderer_dust", "native_x_renderer.dust"},
     {"native_x_renderer_smoke", "native_x_renderer.smoke"},
     {"native_x_renderer_depth_of_field", "native_x_renderer.depth_of_field"},

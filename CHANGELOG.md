@@ -64,6 +64,8 @@ that line.
   upscaling mode yet.
 - `lighter_rays` (on by default) and `SetTargetFrameRate`: the ray tracing sends fewer rays while the graphics card
   cannot keep the game's frame rate; the bounced light and the shadows cost less for the same image (D-next-27).
+- `ray_quality` (ultra by default): how many rays the ray tracing sends, in four levels; `lighter_rays` now goes down
+  through them, below high only while frames come late for a while (D-next-33).
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn
   and kept within `hd_textures_memory` (D-next-25).
 

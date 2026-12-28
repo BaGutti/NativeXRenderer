@@ -7792,3 +7792,40 @@ that many pixels towards the viewer: the farthest a nearest value can be, half a
 
 **Limits:** a draw that tests for equality alone gets nothing: none was seen after the view in this game. An object less
 than the bias behind another would show through it in what is drawn after the view; none was seen.
+
+## D-next-33 — The ray tracing's quality in four levels, chosen or found (2026-12-28, BaGutti)
+
+**Symptom:** the ray tracing's settings turn effects on and off, not down. D-next-27's one step (half the occlusion's
+and the reflections' rays) is not enough for the first cards with ray tracing.
+
+**Decision:** `ray_quality`, which can change while the game runs:
+- `ultra`: all. `high`: D-next-27's lighter rays. `medium`: also the bounced light and the shadows with a place every
+  four pixels on both axes instead of two. `low`: also a quarter of the occlusion's rays and of the reflections'.
+- The bounced light's and the shadows' textures keep the size of the finer scale, and the coarser one uses a corner of
+  them: what the last views averaged is read with the scale they had, so that a change of level does not flash.
+- With `lighter_rays` the setting is the most, and the level goes down from there. High instead of Ultra as before, at
+  0.88 of the frame's time. Below High only when frames come late for 0.7 s; 3 s later a step up is tried, and if it
+  does not hold for 3 s the next try waits twice as long, up to a minute.
+
+**Rejected:**
+- Renewing the bounced light and the shadows every fourth or eighth view: 5.57 ms against High's 5.54. The ray that
+  finds each surface and the filters are most of their cost, and neither changed.
+- The GPU's time alone as the measure of the lower steps: a card held at a rate lowers its clock until a frame takes
+  most of its time. An RX 9070 XT at 165 FPS, which holds Ultra, was taken down to Low, its time 4.3 to 6.1 ms at every
+  level while the frames were 6.06 ms apart.
+- A step as soon as frames are late: after a cut to a heavier shot the clock needs up to half a second to rise.
+
+**Results** (RX 9070 XT, 1920x1080, FSR 4 Native, all the effects on, the levels alternated every 60 views of one song,
+the whole frame's GPU time, steady part):
+
+| Venue | Ultra | High | Medium | Low |
+|---|---|---|---|---|
+| Las Vegas | 6.0 | 5.5 | 5.1 | 4.9 |
+| The Great Wall of China | 6.7 | 6.1 | 5.3 | 5.0 |
+
+- One paused picture at the four levels: they differ by 8.5 to 8.8 of 255 on average, two of the same level by 7.7 (the
+  film grain and the dust move).
+- The Great Wall of China at 165 FPS: High, with half a second to two seconds of Medium. At 260, which the card cannot
+  hold there: Low, with a try of Medium now and then.
+
+**Limits:** not measured on an RTX 2060 or any other card.

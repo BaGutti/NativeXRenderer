@@ -135,7 +135,7 @@ class RayTracing {
   void DrawReflections(Diligent::IDeviceContext* context, Diligent::ITextureView* color,
                        Diligent::ITextureView* color_srv, Diligent::ITextureView* depth,
                        const AmbientOcclusion::Camera& camera, float z_min, float z_max, const Matrix& world,
-                       float strength, float bounce, float shadows, bool sparse);
+                       float strength, float bounce, float shadows, RayQuality quality);
 
   // For the log, since the last call.
   std::string TakeStats();
@@ -217,11 +217,11 @@ class RayTracing {
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 1> bounce_light_;
   std::array<float, 12> last_world_{};  // the last view's, for what is averaged over several
   std::array<float, 4> last_ray_{};
-  uint32_t bounce_view_ = 0, bounce_turn_ = 0;
+  uint32_t bounce_view_ = 0, bounce_turn_ = 0, bounce_scale_ = 2;
   Pass shadow_;  // D-next-17, its textures as the bounced light's
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> shadow_history_, shadow_surface_, shadow_work_;
   Diligent::RefCntAutoPtr<Diligent::ITexture> shadow_view_;
-  uint32_t shadow_last_ = 0, shadow_turn_ = 0;
+  uint32_t shadow_last_ = 0, shadow_turn_ = 0, shadow_scale_ = 2;
   std::array<Diligent::RefCntAutoPtr<Diligent::ITexture>, 2> reflections_;
 };
 

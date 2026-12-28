@@ -824,6 +824,10 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
         !create(rays_fewer_, "NativeXRenderer ambient occlusion fewer rays", settings_.rays / 2)) {
       rays_fewer_ = {};
     }
+    if (settings_.rays > 3 &&
+        !create(rays_fewest_, "NativeXRenderer ambient occlusion fewest rays", settings_.rays / 4)) {
+      rays_fewest_ = {};
+    }
     if (!create(rays_, "NativeXRenderer ambient occlusion rays", settings_.rays)) {
       REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-13): from the depth");
       rays_ = {};
@@ -973,7 +977,7 @@ void AmbientOcclusion::Dispatch(IDeviceContext* context, Pass& pass, uint32_t gr
 void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, ITextureView* color,
                              ITextureView* color_srv, ITextureView* depth, const Camera& camera, float z_min,
                              float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode,
-                             ITopLevelAS* scene, bool fewer_rays) {
+                             ITopLevelAS* scene, RayQuality quality) {
   if (!active_ || !color || !color_srv || !depth || !targets.depth) return;
   Pass* composite = CompositePass(color->GetDesc().Format);
   if (!composite) return;
@@ -1024,7 +1028,11 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
   const bool traced = scene && rays_.srb;  // D-next-13
-  Pass& occlusion = !traced ? main_ : fewer_rays && rays_fewer_.srb ? rays_fewer_ : rays_;
+  const bool fewest = quality == RayQuality::kLow && rays_fewest_.srb;
+  Pass& occlusion = !traced                                              ? main_
+                    : fewest                                             ? rays_fewest_
+                    : quality != RayQuality::kUltra && rays_fewer_.srb ? rays_fewer_
+                                                                         : rays_;
   if (traced) SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",

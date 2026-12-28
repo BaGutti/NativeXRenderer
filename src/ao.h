@@ -40,6 +40,11 @@
 
 namespace native_x_renderer {
 
+// How many rays the passes that trace send (D-next-33), the most first. High: half the occlusion's and the
+// reflections'. Medium: and the bounced light and the shadows at half their size on both axes. Low: a quarter of both
+// rays too.
+enum class RayQuality : uint8_t { kUltra, kHigh, kMedium, kLow };
+
 class AmbientOcclusion {
  public:
   enum class Quality : uint8_t { kOff, kLow, kMedium, kHigh, kUltra };
@@ -133,7 +138,7 @@ class AmbientOcclusion {
   void Apply(Diligent::IDeviceContext* context, const Targets& targets, Diligent::ITextureView* color,
              Diligent::ITextureView* color_srv, Diligent::ITextureView* depth, const Camera& camera, float z_min,
              float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode = ApplyMode::kWhole,
-             Diligent::ITopLevelAS* scene = nullptr, bool fewer_rays = false);
+             Diligent::ITopLevelAS* scene = nullptr, RayQuality quality = RayQuality::kUltra);
   // D-next-2, inside an operation of the record queue, right after CopySurfaces and Apply at the view's first copy:
   // surface_depth kept as applied_depth.
   void KeepAppliedDepth(Diligent::IDeviceContext* context, const Targets& targets);
@@ -160,7 +165,7 @@ class AmbientOcclusion {
   Settings settings_;
   bool active_ = false;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
-  Pass rays_fewer_;  // half of them (D-next-27)
+  Pass rays_fewer_, rays_fewest_;  // half of them (D-next-27), a quarter (D-next-33)
   Pass rays_;  // D-next-13, null when not asked for
   Pass prefilter_, main_, denoise_, denoise_final_, surfaces_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;  // by the color's format; only the record stage uses it

@@ -152,8 +152,8 @@ FinishedScene g_finished;
 std::atomic<bool> g_dof_works{false};  // the last one asked for was drawn: the game leaves its own out
 WorldVote g_air_world;     // for both
 std::atomic<double> g_target_frame_rate{0.0};  // SetTargetFrameRate's, 0 not told
-bool g_lighter_rays = false;    // fewer rays in this view (D-next-27)
-uint32_t g_lighter_rays_frames = 0, g_lighter_rays_used = 0;  // views since it changed; with fewer, for the log
+RayQuality g_ray_quality = RayQuality::kUltra;        // of this view (D-next-33)
+std::array<uint32_t, 4> g_ray_quality_views{};       // views with each, for the log
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-13), chosen between views
 float g_bounce = 0.0f;          // the bounced light's (D-next-16)
 float g_ray_shadows = 0.0f;     // the ray traced shadows' (D-next-17)
@@ -1194,28 +1194,65 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
-// D-next-27: fewer rays while the graphics card needs nearly all of a frame's time at the rate the game told
-// (SetTargetFrameRate), whole again once there is room for them: the heavy shots of a venue keep the rate.
-void ChooseLighterRays() {
-  constexpr double kFrom = 0.88, kUntil = 0.74;  // of the frame's time; what is saved is less than what is between
-  constexpr uint32_t kAtLeast = 60;              // frames, so that a shot at the limit does not go back and forth
+RayQuality ParseRayQuality(std::string_view name) {
+  return name == "low" ? RayQuality::kLow : name == "medium" ? RayQuality::kMedium : name == "high" ? RayQuality::kHigh
+                                                                                               : RayQuality::kUltra;
+}
+
+// D-next-27, D-next-33: the rays' quality in this view, the setting's at the most. High instead of Ultra while the
+// graphics card needs nearly all of a frame's time at the rate the game told (SetTargetFrameRate). The steps below
+// only when frames come late for it for a while: a card held at a rate lowers its clock until a frame takes most of
+// its time, whatever the quality, so its time alone would take a fast card down to Low; and after a cut to a heavier
+// shot it needs up to half a second to raise that clock again. Its time does not show either when there is room
+// again: after a while a step up is tried, and if it does not hold the next try waits twice as long.
+void ChooseRayQuality() {
+  constexpr double kDown = 0.88, kUp = 0.74;    // of the frame's time, between Ultra and High
+  constexpr uint32_t kSettle = 30, kRoom = 60;  // views, between them
+  constexpr double kFull = 0.97, kLate = 1.06;  // of it, below High: the GPU's time, the frames' interval
+  constexpr double kLateFor = 700.0, kProven = 3000.0, kTryFirst = 3000.0, kTryLast = 60000.0;  // ms
+  static uint32_t views = 0;                                    // since the last step
+  static double since = 0.0, late_for = 0.0, wait = kTryFirst;  // ms since the last step, of late frames in a row
+  static bool tried = false;                                    // the last step was up, and is not proven
+  const RayQuality most = ParseRayQuality(GetSettings().ray_quality.Get());
   const double rate = g_target_frame_rate.load(std::memory_order_relaxed), gpu = g_timer.RecentMs();
-  if (g_lighter_rays_frames < kAtLeast) ++g_lighter_rays_frames;
-  if (!GetSettings().lighter_rays.Get() || rate <= 0.0 || gpu <= 0.0) {
-    g_lighter_rays = false;
-    return;
+  double interval;
+  {
+    std::lock_guard<std::mutex> lock(g_pacing_mutex);
+    interval = g_pacing.recent_interval_ms;
   }
-  const double share = gpu * rate / 1000.0;
-  if (!g_lighter_rays ? share > kFrom : share < kUntil && g_lighter_rays_frames >= kAtLeast) {
-    g_lighter_rays = !g_lighter_rays;
-    g_lighter_rays_frames = 0;
+  ++views;
+  since += interval;
+  if (!GetSettings().lighter_rays.Get() || rate <= 0.0 || gpu <= 0.0 || g_ray_quality < most) {
+    g_ray_quality = most;
+  } else {
+    const double share = gpu * rate / 1000.0;
+    const bool late = share > kFull && interval * rate / 1000.0 > kLate;
+    late_for = late ? late_for + interval : 0.0;
+    if (tried && since > kProven) {
+      tried = false;
+      wait = kTryFirst;
+    }
+    const bool down = g_ray_quality == RayQuality::kUltra ? share > kDown && views >= kSettle : late_for >= kLateFor;
+    const bool up = g_ray_quality == RayQuality::kHigh ? share < kUp && views >= kRoom : !late && since >= wait;
+    if (down && g_ray_quality < RayQuality::kLow) {
+      if (tried) wait = std::min(wait * 2.0, kTryLast);
+      tried = false;
+      g_ray_quality = RayQuality(uint8_t(g_ray_quality) + 1);
+    } else if (up && g_ray_quality > most) {
+      tried = g_ray_quality > RayQuality::kHigh;
+      g_ray_quality = RayQuality(uint8_t(g_ray_quality) - 1);
+    }
+    if (down || up) {
+      views = 0;
+      since = late_for = 0.0;
+    }
   }
-  if (g_lighter_rays) ++g_lighter_rays_used;
+  ++g_ray_quality_views[size_t(g_ray_quality)];
 }
 
 // D-next-13, D-next-14: the rays, ready since the start, are used while their settings are above 0.
 void ChooseRays() {
-  ChooseLighterRays();
+  ChooseRayQuality();
   g_ao_rays = AoRaysReady() && GetSettings().ao_rays.Get() > 0;
   g_reflections = ReflectionsReady() ? float(std::clamp(GetSettings().reflections.Get(), 0.0, 4.0)) : 0.0f;
   g_bounce = BouncedLightReady() ? float(std::clamp(GetSettings().bounced_light.Get(), 0.0, 4.0)) : 0.0f;
@@ -1353,13 +1390,13 @@ void ExecuteDraw(const Command& c) {
           const bool rays = g_ao_rays;
           if (rays) BuildRayScene(camera, true);
           PassScope pass(PassTimer::kAmbientOcclusion);
-          Record([rays, fewer = g_lighter_rays, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
+          Record([rays, quality = g_ray_quality, ao_targets, view = g_scene_color->view, srv = g_scene_color->srv,
                   depth_srv = g_scene_depth->srv,
                   camera, z_min, z_max, frame = g_ao_frame++, temporal = g_temporal](IDeviceContext* context) {
             g_ambient_occlusion.CopySurfaces(context, *ao_targets, srv, depth_srv, true);
             g_ambient_occlusion.Apply(context, *ao_targets, view, srv, depth_srv, camera, z_min, z_max, frame,
                                       temporal, true, AmbientOcclusion::ApplyMode::kWhole,
-                                      rays ? g_ray_tracing.scene() : nullptr, fewer);
+                                      rays ? g_ray_tracing.scene() : nullptr, quality);
             g_ambient_occlusion.KeepAppliedDepth(context, *ao_targets);
           });
           g_ao_at_copy = true;
@@ -2236,9 +2273,9 @@ void ApplyAmbientOcclusion() {
   if (g_ao_at_copy) ++g_ao_end_after_copy;
   Record([targets, view = color->view, srv = color->srv, depth_srv = depth->srv, camera, z_min, z_max,
           frame = g_ao_frame++, temporal = g_temporal, surfaces = g_ao_surfaces_copied, mode,
-          rays, fewer = g_lighter_rays](IDeviceContext* context) {
+          rays, quality = g_ray_quality](IDeviceContext* context) {
     g_ambient_occlusion.Apply(context, *targets, view, srv, depth_srv, camera, z_min, z_max, frame, temporal,
-                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr, fewer);
+                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr, quality);
   });
   ++g_ao_applied;
   // D159's log, when nothing else at the view's end counts it.
@@ -2266,9 +2303,9 @@ void ApplyReflections() {
   PassScope pass(PassTimer::kReflections);
   Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world = g_ray_scene_world,
           strength = g_reflections, bounce = g_bounce, shadows = g_ray_shadows,
-          sparse = g_lighter_rays](IDeviceContext* context) {
+          quality = g_ray_quality](IDeviceContext* context) {
     g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength, bounce,
-                                  shadows, sparse);
+                                  shadows, quality);
   });
   g_draw->TargetsChanged();
 }
@@ -4278,9 +4315,10 @@ void ExecuteFrameEnd(const Command& c) {
                   std::exchange(g_ao_end_after_copy, 0u));
     }
     if (g_ray_tracing.active()) {
+      const auto used = std::exchange(g_ray_quality_views, {});
       REXLOG_INFO("[native_x_renderer] renderer: frame {}: ray tracing (D-next-12): {}; fewer rays in {} views "
-                  "(D-next-27)",
-                  frame, g_ray_tracing.TakeStats(), std::exchange(g_lighter_rays_used, 0u));
+                  "(D-next-27); views by quality: ultra {}, high {}, medium {}, low {} (D-next-33)",
+                  frame, g_ray_tracing.TakeStats(), used[1] + used[2] + used[3], used[0], used[1], used[2], used[3]);
     }
     if (g_spatial) {
       REXLOG_INFO("[native_x_renderer] renderer: frame {}: the 3D view scaled up on its own (D174) {} times in {} "
