@@ -49,6 +49,7 @@ struct Command {
     kBlurBackground,  // D-next-27: the shot's focus, in `matrix`
     kSpreadBloom,     // D-next-29
     kAspectBox,
+    kBounceLimit,
     kReadBack,  // D171: a resolved texture the game locked, copied back into guest memory
   };
   Type type = Type::kNone;

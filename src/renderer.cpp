@@ -153,6 +153,7 @@ FinishedScene g_finished;
 std::atomic<bool> g_dof_works{false};  // the last one asked for was drawn: the game leaves its own out
 WorldVote g_air_world;     // for both
 std::atomic<double> g_target_frame_rate{0.0};  // SetTargetFrameRate's, 0 not told
+float g_bounce_limit = 4.0f;    // SetBouncedLightLimit's (D-next-38), on the renderer's thread
 RayQuality g_ray_quality = RayQuality::kUltra;        // of this view (D-next-36)
 std::array<uint32_t, 4> g_ray_quality_views{};       // views with each, for the log
 bool g_ao_rays = false;          // the ambient occlusion's rays in this view (D-next-16), chosen between views
@@ -2315,7 +2316,7 @@ void ApplyReflections() {
   }
   PassScope pass(PassTimer::kReflections);
   Record([view = color->view, color_srv = color->srv, srv = depth->srv, camera, z_min, z_max, world = g_ray_scene_world,
-          strength = g_reflections, bounce = g_bounce, shadows = g_ray_shadows,
+          strength = g_reflections, bounce = std::min(g_bounce, g_bounce_limit), shadows = g_ray_shadows,
           quality = g_ray_quality](IDeviceContext* context) {
     g_ray_tracing.DrawReflections(context, view, color_srv, srv, camera, z_min, z_max, world, strength, bounce,
                                   shadows, quality);
@@ -4027,6 +4028,14 @@ void SetTargetFrameRate(double frames_per_second) {
   g_target_frame_rate.store(frames_per_second, std::memory_order_relaxed);
 }
 
+void SetBouncedLightLimit(double most) {
+  HookCommand h;
+  h.type = Command::Type::kBounceLimit;
+  h.matrix[0] = float(std::clamp(most, 0.0, 4.0));
+  h.has_matrix = true;
+  AddHookCommand(h);
+}
+
 bool BloomReady() { return g_bloom.active(); }
 
 bool HighlightsReady() { return g_highlights.active(); }
@@ -4583,6 +4592,9 @@ void Execute(Command& c) {
       break;
     case Command::Type::kSpreadBloom:
       ExecuteSpreadBloom();
+      break;
+    case Command::Type::kBounceLimit:
+      g_bounce_limit = c.matrix[0];
       break;
     case Command::Type::kAspectBox:
       ExecuteAspectBox(c);

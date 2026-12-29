@@ -43,6 +43,7 @@ bool DustReady();
 bool SmokeReady();
 bool DepthOfFieldReady();
 void SetTargetFrameRate(double frames_per_second);  // any thread (D-next-30)
+void SetBouncedLightLimit(double most);  // the game's D3D thread (D-next-38)
 bool BloomReady();
 bool HighlightsReady();
 // See native_x_renderer::BlurBackground.

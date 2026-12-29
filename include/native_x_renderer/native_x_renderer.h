@@ -359,6 +359,11 @@ bool HighlightsReady();
 // cannot, the ray tracing sends fewer rays (native_x_renderer_lighter_rays, D-next-30). Any thread, at any time.
 void SetTargetFrameRate(double frames_per_second);
 
+// The most bounced light for now (native_x_renderer_bounced_light, D-next-38), for a part of the game whose own effects
+// raise the dark of the picture, as a black and white look does. The setting stays as it is, and a lower one is the one
+// used. 4, the setting's own most: no limit. Called on the game's D3D thread, it takes effect at that point of the frame.
+void SetBouncedLightLimit(double most);
+
 // How much wider the rendered image is than the game's (output aspect ratio over the game's), when
 // NativeXRenderer fills an output that is not 16:9 (Profile::widens_cameras, D43): above 1 for a wider output,
 // below 1 for a taller one. The game's camera hooks widen its 16:9 views by it. 1 otherwise. Fixed when the

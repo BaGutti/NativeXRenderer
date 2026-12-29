@@ -134,6 +134,7 @@ bool DepthOfFieldReady() { return g_renderer && renderer::DepthOfFieldReady(); }
 bool BloomReady() { return g_renderer && renderer::BloomReady(); }
 bool HighlightsReady() { return g_renderer && renderer::HighlightsReady(); }
 void SetTargetFrameRate(double frames_per_second) { renderer::SetTargetFrameRate(frames_per_second); }
+void SetBouncedLightLimit(double most) { renderer::SetBouncedLightLimit(most); }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 

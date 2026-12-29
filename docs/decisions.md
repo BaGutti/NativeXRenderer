@@ -7950,3 +7950,14 @@ antialiasing is theirs, and they only take the main 3D view.
 - The copies at twice the scale as well, averaged by the menu's own sampling: thin bright lines in the hair came out dotted.
 
 **Limits:** four times the pixels in those pictures; the cost was not measured. Seen on an RX 9070 XT at 1920x1080 only.
+
+## D-next-38 — The game may hold the bounced light down for a while (2026-12-29, BaGutti)
+
+**Symptom:** with `bounced_light` at 3, an imported song's black and white filter came out as a white haze. The filter
+raises the dark of the picture, and the bounced light is what the setting adds there.
+
+**Decision:** `SetBouncedLightLimit`, the most of it from that point of the frame on. The setting is not changed, and a
+lower one is the one used. It travels with the frame's commands, so that it starts in the frame the game asks for.
+
+**Rejected:** limiting `bloom` too: with the bounced light at 1 the pictures looked the same with the bloom at 1.5 and
+at 1. Writing the setting: the player's own menu would show another value.
