@@ -7931,6 +7931,43 @@ the whole frame's GPU time, steady part):
 
 **Limits:** not measured on an RTX 2060 or any other card.
 
+## D-next-37 — The floor's reflections without ray tracing (2026-12-29, BaGutti)
+
+**Decision:** `screen_reflections` (0, off, by default; 1 a polished floor's) adds what the floor mirrors, found in the
+view itself (`screen_rays.cpp`), for graphics cards without ray queries. Not drawn while `reflections` is.
+- A pixel is floor when the normal from the depths beside it is the world's up and what is around it lies in the same
+  plane. It sends one ray, 48 steps over the view's depth, then a search between the last two.
+- A hit counts only where the ray's depth meets the surface's and the surface faces the ray: otherwise what passes
+  behind a leg or a boot left bright patches beside it.
+- The roughness and the filter are D-next-21's. It fades out towards the picture's edges.
+- It needs only the view's color and depth, so it is drawn at the end of a view over two frames too (D159), where the
+  ray traced reflections are not.
+
+**Rejected:** less on rugs. CBGB's rug has a material without a term that depends on the eye, but so has some of its
+wood; the ray traced reflections treat both alike too.
+
+**Results** (RX 9070 XT, Everpop Awards, one paused picture, the scene whole in each frame; ms of GPU time a frame):
+
+| | 1920x1080 | 3840x2160 |
+|---|---|---|
+| Neither | 2.99 | 8.30 |
+| `screen_reflections` 1 | 3.21 | 11.05 |
+| `screen_reflections` 1 and `screen_shadows` 0.7 | 3.95 | 13.52 |
+| `reflections` 1 (ray traced) | 6.78 | 13.83 |
+
+**Limits:** what is out of the picture or hidden is not mirrored: from straight above, nothing is. Only floors mirror,
+not clothes or instruments. The cost follows the resolution. Not measured on a card without ray tracing.
+
+## D-next-38 — Shadows where things touch, without ray tracing (2026-12-29, BaGutti)
+
+**Decision:** `screen_shadows` (0, off, by default; 0.7 recommended) darkens what is close behind something as seen from
+the ray traced shadows' two lights (D-next-20): 20 steps of up to 1.6 m over the view's depth, what the view shows taken
+as 0.25 m deep. Before the reflections are added, and never to black. Not drawn while `ray_shadows` are.
+
+**Results:** with D-next-37's; its part of them 0.74 ms at 1920x1080 and 2.47 at 3840x2160.
+
+**Limits:** only what the view shows casts one, and none farther than 35 m.
+
 ## D-next-39 — The camera of a view over two frames is its first frame's (2026-12-29, BaGutti)
 
 **Symptom:** with GH: Warriors of Rock's scene over two frames (D159, `ghwor_scene_every_frame` off) the ambient

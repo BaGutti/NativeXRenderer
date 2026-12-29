@@ -37,6 +37,7 @@
 #include "dust.h"
 #include "ray_tracing.h"
 #include "scaling.h"
+#include "screen_rays.h"
 #include "internal.h"
 #include "machine.h"
 #include "state.h"
@@ -129,6 +130,7 @@ bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-15
 Dust g_dust;               // D-next-25
+ScreenRays g_screen_rays;  // D-next-37, D-next-38
 Smoke g_smoke;             // D-next-26
 DepthOfField g_dof;        // D-next-27
 Bloom g_bloom;             // D-next-29
@@ -501,7 +503,7 @@ class PassTimer {
   enum Kind : uint8_t {
     kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
     kRayPositions, kRayBuild, kRayTrace, kReflections, kRaySeen, kRayShadows, kRayBounce, kRayMaterials,
-    kReflectionsFilter, kDust, kSmoke, kDepthOfField, kBloom, kHighlights
+    kReflectionsFilter, kDust, kSmoke, kDepthOfField, kBloom, kHighlights, kScreenRays
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -551,7 +553,7 @@ class PassTimer {
                                          "ray tracing structures", "ray tracing debug view", "reflections",
                                          "ray tracing seen places", "ray traced shadows", "bounced light",
                                          "reflections' materials", "reflections' filter", "dust", "smoke",
-                                         "depth of field", "bloom", "highlights"};
+                                         "depth of field", "bloom", "highlights", "screen rays"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1346,7 +1348,7 @@ void ExecuteDraw(const Command& c) {
   // The main view's draws: their targets kept for the upscaler, and jittered (a view found from the draws only after a
   // frame whose view reached the upscale point, D119). D174's spatial filter keeps the targets, without jitter.
   bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_ray_tracing.active() || g_dust.active() ||
-                                g_view_lod_bias != 0.0f);
+                                g_screen_rays.active() || g_view_lod_bias != 0.0f);
   // D159's log: a draw of a second frame while its view is awaited.
   const bool awaiting_pair_view = g_pair_views && g_pair_continues && !g_scene_view && !g_auto_view_done;
   bool jitter = scene && g_temporal && (!g_auto_views || g_auto_upscaled_last_frame);
@@ -1364,12 +1366,16 @@ void ExecuteDraw(const Command& c) {
   // D174 and the ambient occlusion (D178): the view found from the draws needs their vertex constants, which the vote
   // keeps (it offers nothing without jitter).
   g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_ray_tracing.active() || g_dust.active() ||
-                                            g_view_lod_bias != 0.0f) &&
+                                             g_screen_rays.active() || g_view_lod_bias != 0.0f) &&
                                            g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
-  g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active() || g_dust.active() || g_dof.active()) && g_auto_views);
+  g_draw->SetViewCameraWanted((g_ao || g_ray_tracing.active() || g_dust.active() ||
+                               g_screen_rays.active() || g_dof.active()) &&
+                              g_auto_views);
   const bool air = (g_dust.active() && GetSettings().dust.Get() > 0.0) ||
-                   (g_smoke.active() && GetSettings().smoke.Get() > 0.0);
+                   (g_smoke.active() && GetSettings().smoke.Get() > 0.0) ||
+                   (g_screen_rays.active() && (GetSettings().screen_reflections.Get() > 0.0 ||
+                                               GetSettings().screen_shadows.Get() > 0.0));
   g_draw->SetWorldVote(air && !g_view_ended ? &g_air_world : nullptr);
   const bool rays = g_ao_rays || g_reflections > 0.0f || g_bounce > 0.0f || g_ray_shadows > 0.0f ||
                     g_ray_tracing.debug();
@@ -2339,11 +2345,11 @@ struct AirView {
   float z_min = 0.0f, z_max = 1.0f, seconds = 0.0f;
   WorldVote::Matrix world{};
 };
-bool AirViewReady(AirView& view) {
+bool AirViewReady(AirView& view, bool pairs = false) {
   const HostTarget* color = g_scene_color;
   const HostTarget* depth = g_scene_depth;
   view.world = g_air_world.Result();
-  if (view.world == WorldVote::Matrix{} || g_pair_continues || g_ray_tracing.debug() || !color || !depth ||
+  if (view.world == WorldVote::Matrix{} || (g_pair_continues && !pairs) || g_ray_tracing.debug() || !color || !depth ||
       !color->view || !color->srv || !depth->srv || color->samples != 1 || depth->samples != 1 ||
       color->width != depth->width || color->height != depth->height || !g_draw ||
       !AmbientOcclusionCamera(view.camera, view.z_min, view.z_max)) {
@@ -2366,6 +2372,26 @@ void ApplySmoke() {
           strength](IDeviceContext* context) {
     g_smoke.Draw(context, view, color_srv, srv, *surfaces, air.camera, air.z_min, air.z_max, air.world, strength,
                  air.seconds);
+  });
+  g_draw->TargetsChanged();
+}
+
+// D-next-37, D-next-38: the floor's reflections and the shadows where things touch from the view alone, each where the
+// ray traced ones are not drawn.
+void ApplyScreenRays() {
+  float strength =
+      g_reflections > 0.0f ? 0.0f : float(std::clamp(GetSettings().screen_reflections.Get(), 0.0, 2.0));
+  float shadows =
+      g_ray_shadows > 0.0f ? 0.0f : float(std::clamp(GetSettings().screen_shadows.Get(), 0.0, 1.5));
+  AirView air;
+  // From the color and the depth alone, which a view over two frames has whole at its end (D159).
+  if ((strength <= 0.0f && shadows <= 0.0f) || !AirViewReady(air, true)) return;
+  PassScope pass(PassTimer::kScreenRays);
+  Record([view = g_scene_color->view, color_srv = g_scene_color->srv, srv = g_scene_depth->srv, air, strength,
+          shadows, debug = ScreenRays::Debug(std::clamp(GetSettings().screen_rays_debug.Get(), 0, 2))](
+             IDeviceContext* context) {
+    g_screen_rays.Draw(context, view, color_srv, srv, air.camera, air.z_min, air.z_max, air.world, strength, shadows,
+                       debug);
   });
   g_draw->TargetsChanged();
 }
@@ -2455,6 +2481,7 @@ void UpscaleScene() {
     ApplyRayTracing();
     ChooseRays();
   }
+  if (g_screen_rays.active()) ApplyScreenRays();
   if (g_dust.active()) ApplyDust();
   if (HostTarget* ended = g_scene_color ? EndExtended(g_scene_color_surface) : nullptr) g_scene_color = ended;
   g_air_world.Clear();
@@ -3682,6 +3709,19 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         REXLOG_WARN("[native_x_renderer] dust: the game marks no views and its profile names no upscale point (D119): "
                     "off");
       } else if (g_dust.Initialize(device->device()) && !hooks && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
+      }
+    }
+    if (const bool reflections = GetSettings().screen_reflections.Get() > 0.0,
+        shadows = GetSettings().screen_shadows.Get() > 0.0;
+        reflections || shadows) {
+      std::string views = GetSettings().views.Get();
+      bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
+      if (!hooks && !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] screen reflections and shadows: the game marks no views and its profile names "
+                    "no upscale point (D119): off");
+      } else if (g_screen_rays.Initialize(device->device(), reflections, shadows) && !hooks && !g_auto_views) {
         g_auto_views = true;
         g_pair_views = profile.view_pause_outer_caller != 0;
       }
