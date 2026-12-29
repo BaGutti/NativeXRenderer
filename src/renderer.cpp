@@ -1168,6 +1168,16 @@ void CarryColorIntoDepth(const GuestSurface& surface, HostTarget* depth) {
   }
 }
 
+// The camera at the pause of a view over two frames (D159), from its first frame's draws, which are the venue's. The
+// second frame has few with the view's own projection and can have more with a spotlight's (GH Warriors of Rock: 0.30 x
+// 0.30 in place of 0.82 x 0.46), which puts every surface at a wrong place (D-next-39).
+struct PausedCamera {
+  AmbientOcclusion::Camera camera;
+  float z[2] = {0.0f, 1.0f};
+  bool valid = false;
+};
+PausedCamera g_paused_camera;
+
 // D178: the main 3D view's camera for the ambient occlusion: from the first of the view's draws with a camera
 // (DrawPath::view_camera; a view without one, a backdrop and quads only or a camera the checks reject, takes the last
 // view's, whose planes and field of view a shot rarely changes), or the game's view hook's matrix. False: none.
@@ -1175,6 +1185,12 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   z_min = 0.0f;
   z_max = 1.0f;
   if (g_auto_views) {
+    if (g_pair_continues && g_paused_camera.valid) {
+      camera = g_paused_camera.camera;
+      z_min = g_paused_camera.z[0];
+      z_max = g_paused_camera.z[1];
+      return true;
+    }
     if (g_draw && g_draw->view_camera(camera, z_min, z_max)) {
       g_ao_last_camera = camera;
       g_ao_last_z[0] = z_min;
@@ -1698,6 +1714,9 @@ void PauseView() {
   g_paused_view = g_scene_view && g_scene_color && g_scene_depth;
   g_paused_solid_depth = g_paused_view && g_ao_solid_depth;  // D191
   g_paused_depth = g_scene_depth_surface;
+  g_paused_camera = {};
+  g_paused_camera.valid =
+      g_draw && g_draw->view_camera(g_paused_camera.camera, g_paused_camera.z[0], g_paused_camera.z[1]);
   g_view_paused = true;
   g_scene_view = false;
   g_scene_color = g_scene_depth = nullptr;
