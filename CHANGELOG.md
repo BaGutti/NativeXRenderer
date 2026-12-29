@@ -81,6 +81,10 @@ that line.
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn
   and kept within `hd_textures_memory` (D-next-28).
 
+### Changed
+
+- The ambient occlusion applied again at a view's end is computed only near the pixels it is for (D-next-40).
+
 ### Fixed
 
 - With a view over two frames (D159), the ambient occlusion and the depth of field took a spotlight's projection for the

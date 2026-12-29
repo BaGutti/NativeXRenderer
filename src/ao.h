@@ -125,6 +125,9 @@ class AmbientOcclusion {
     Diligent::RefCntAutoPtr<Diligent::ITexture> surface_depth;  // R32F
     // D-next-2: surface_depth as it was when the occlusion was applied at the copy (KeepAppliedDepth).
     Diligent::RefCntAutoPtr<Diligent::ITexture> applied_depth;  // R32F
+    // D-next-40: the tiles of 8x8 working pixels where the depth changed since then. Only near them is the occlusion
+    // computed again.
+    Diligent::RefCntAutoPtr<Diligent::ITexture> changed_tiles;  // RGBA8
   };
   std::shared_ptr<const Targets> TargetsFor(uint32_t width, uint32_t height);
 
@@ -167,7 +170,7 @@ class AmbientOcclusion {
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
   Pass rays_fewer_, rays_fewest_;  // half of them (D-next-30), a quarter (D-next-36)
   Pass rays_;  // D-next-16, null when not asked for
-  Pass prefilter_, main_, denoise_, denoise_final_, surfaces_;
+  Pass prefilter_, main_, denoise_, denoise_final_, surfaces_, tiles_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;  // by the color's format; only the record stage uses it
   std::shared_ptr<const Targets> targets_;
   std::atomic<uint64_t> applied_{0};

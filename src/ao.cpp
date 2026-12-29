@@ -46,7 +46,8 @@ struct Constants {
   float params1[4];       // depth level offset, the multiplier's exponent, bright start, the background's depth
   int32_t params2[4];     // noise index, the view's width and height (the working size is `viewport`'s), unused
   float params3[4];       // D188: x 1 when the view's surfaces were copied (CopySurfaces), y 1 for the first copy;
-                          // z 1 to leave the pixels whose depth is still applied_depth's (D-next-2)
+                          // z 1 to leave the pixels whose depth is still applied_depth's (D-next-2); w above 0 to
+                          // compute only near the others (changed_tiles): the denoise's passes
 };
 
 constexpr const char* kCommon = R"(
@@ -66,6 +67,54 @@ layout(set = 0, binding = 0, std140) uniform GtaoConstants {
 #define XE_GTAO_FALLOFF_RANGE 0.615
 #define XE_GTAO_SAMPLE_DISTRIBUTION_POWER 2.0
 #define XE_GTAO_OCCLUSION_TERM_SCALE 1.5
+)";
+
+// D-next-40. Applied again after the copy, only the pixels whose depth changed since take the occlusion (D-next-2). The
+// tiles of 8x8 working pixels that hold one of them, so that the passes leave the rest out. A little under the last
+// pass's tolerance: no pixel that it takes is missed.
+constexpr const char* kChangedTiles = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 1) uniform sampler2D scene_depth;
+layout(set = 0, binding = 2) uniform sampler2D applied_depth;
+layout(set = 0, binding = 3, rgba8) uniform writeonly image2D out_tiles;
+shared uint g_changed;
+void main() {
+  ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+  if (gl_LocalInvocationIndex == 0u) g_changed = 0u;
+  memoryBarrierShared();
+  barrier();
+  if (all(lessThan(pix, ivec2(viewport.xy)))) {
+#if HALF_RES
+    ivec2 full_size = params2.yz;
+    ivec2 q = pix * 2;
+    float depth = texelFetch(scene_depth, min(q, full_size - 1), 0).x +
+                  texelFetch(scene_depth, min(q + ivec2(1, 0), full_size - 1), 0).x +
+                  texelFetch(scene_depth, min(q + ivec2(0, 1), full_size - 1), 0).x +
+                  texelFetch(scene_depth, min(q + ivec2(1, 1), full_size - 1), 0).x;
+#else
+    float depth = texelFetch(scene_depth, pix, 0).x;
+#endif
+    if (!(abs(depth - texelFetch(applied_depth, pix, 0).x) <= 5e-7)) atomicOr(g_changed, 1u);
+  }
+  memoryBarrierShared();
+  barrier();
+  if (gl_LocalInvocationIndex == 0u) imageStore(out_tiles, ivec2(gl_WorkGroupID.xy), vec4(float(g_changed)));
+}
+)";
+
+// Whether nothing between the working pixels `from` and `to` takes the occlusion.
+constexpr const char* kUnchanged = R"(
+layout(set = 0, binding = 12) uniform sampler2D changed_tiles;
+bool Unchanged(ivec2 from, ivec2 to) {
+  if (params3.w <= 0.0) return false;
+  ivec2 first = max(from, ivec2(0)) >> 3, last = min(to, ivec2(viewport.xy) - 1) >> 3;
+  for (int y = first.y; y <= last.y; ++y) {
+    for (int x = first.x; x <= last.x; ++x) {
+      if (texelFetch(changed_tiles, ivec2(x, y), 0).x > 0.0) return false;
+    }
+  }
+  return true;
+}
 )";
 
 // Pass 1: XeGTAO_PrefilterDepths16x16. Each thread takes 2x2 working pixels; a group of 8x8, 16x16 pixels and their
@@ -247,6 +296,9 @@ void main() {
   ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
   ivec2 size = ivec2(viewport.xy);
   if (pix.x >= size.x || pix.y >= size.y) return;
+  // Each pass of the denoise reads one pixel around.
+  ivec2 reach = ivec2(params3.w);
+  if (Unchanged(pix - reach, pix + reach)) return;
   vec2 pixel_size = viewport.zw;
   vec2 normalized_screen_pos = (vec2(pix) + 0.5) * pixel_size;
 
@@ -498,6 +550,17 @@ void main() {
   ivec2 pix_base = ivec2(gl_GlobalInvocationID.xy) * ivec2(2, 1);
   ivec2 size = ivec2(viewport.xy);
   if (pix_base.x >= size.x || pix_base.y >= size.y) return;
+#if FINAL_APPLY
+  if (Unchanged(pix_base, pix_base + ivec2(1, 0))) {
+    // As Output leaves them.
+    imageStore(out_ao, pix_base, vec4(1.0, 0.0, 0.0, 1.0));
+    if (pix_base.x + 1 < size.x) imageStore(out_ao, pix_base + ivec2(1, 0), vec4(1.0, 0.0, 0.0, 1.0));
+    return;
+  }
+#else
+  ivec2 reach = ivec2(params3.w) - 1;  // the passes after this one
+  if (Unchanged(pix_base - reach, pix_base + ivec2(1, 0) + reach)) return;
+#endif
   float blur_amount = FINAL_APPLY != 0 ? params0.w : params0.w / 5.0;
   const float diag_weight = 0.85 * 0.5;
 
@@ -795,19 +858,23 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
   }
   const std::string levels = "#define SLICE_COUNT " + std::to_string(slices) + "\n#define STEPS_PER_SLICE " +
                              std::to_string(steps) + "\n";
-  std::string main = std::string(kCommon) + levels + "#define RAY_COUNT 0\n" + kMain;
+  std::string main = std::string(kCommon) + levels + "#define RAY_COUNT 0\n" + kUnchanged + kMain;
   const std::string common = std::string(kCommon) + (settings_.half ? "#define HALF_RES 1\n" : "#define HALF_RES 0\n");
   bool ok = constants_ &&
             CreateComputePass(prefilter_, "NativeXRenderer ambient occlusion depth", common + kPrefilter,
                               {"src_depth"}, {"out_depth0", "out_depth1", "out_depth2", "out_depth3", "out_depth4"}) &&
-            CreateComputePass(main_, "NativeXRenderer ambient occlusion", main, {"src_view_depth"}, {"out_term"}) &&
+            CreateComputePass(main_, "NativeXRenderer ambient occlusion", main,
+                              {"src_view_depth", "changed_tiles"}, {"out_term"}) &&
             CreateComputePass(denoise_, "NativeXRenderer ambient occlusion denoise",
-                              common + "#define FINAL_APPLY 0\n" + kDenoise, {"src_edges", "src_ao"}, {"out_ao"}) &&
+                              common + "#define FINAL_APPLY 0\n" + kUnchanged + kDenoise,
+                              {"src_edges", "src_ao", "changed_tiles"}, {"out_ao"}) &&
             CreateComputePass(denoise_final_, "NativeXRenderer ambient occlusion denoise (last)",
-                              common + "#define FINAL_APPLY 1\n" + kDenoise,
+                              common + "#define FINAL_APPLY 1\n" + kUnchanged + kDenoise,
                               {"src_edges", "src_ao", "scene_color", "view_depth", "surface_color", "surface_depth",
-                               "scene_depth", "applied_depth"},
+                               "scene_depth", "applied_depth", "changed_tiles"},
                               {"out_ao"}) &&
+            CreateComputePass(tiles_, "NativeXRenderer ambient occlusion changed tiles", common + kChangedTiles,
+                              {"scene_depth", "applied_depth"}, {"out_tiles"}) &&
             CreateComputePass(surfaces_, "NativeXRenderer ambient occlusion surfaces", common + kCopySurfaces,
                               {"scene_color", "scene_depth"}, {"out_color", "out_depth"});
   if (!ok) {
@@ -816,9 +883,10 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
   }
   if (settings_.rays > 0) {
     auto create = [&](Pass& pass, const char* name, int count) {
-      std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " + std::to_string(count) + "\n" + kMain;
+      std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " + std::to_string(count) + "\n" +
+                         kUnchanged + kMain;
       rays.replace(rays.find("#version 450"), 12, "#version 460\n#extension GL_EXT_ray_query : require");
-      return CreateComputePass(pass, name, rays, {"src_view_depth"}, {"out_term", "rt_scene"}, true);
+      return CreateComputePass(pass, name, rays, {"src_view_depth", "changed_tiles"}, {"out_term", "rt_scene"}, true);
     };
     if (settings_.rays > 1 &&
         !create(rays_fewer_, "NativeXRenderer ambient occlusion fewer rays", settings_.rays / 2)) {
@@ -866,12 +934,13 @@ std::shared_ptr<const AmbientOcclusion::Targets> AmbientOcclusion::TargetsFor(ui
   targets->height = height;
   targets->work_width = settings_.half ? (width + 1) / 2 : width;
   targets->work_height = settings_.half ? (height + 1) / 2 : height;
-  auto create = [&](RefCntAutoPtr<ITexture>& texture, const char* name, TEXTURE_FORMAT format, uint32_t levels) {
+  auto create = [&](RefCntAutoPtr<ITexture>& texture, const char* name, TEXTURE_FORMAT format, uint32_t levels,
+                    uint32_t divide = 1) {
     TextureDesc desc;
     desc.Name = name;
     desc.Type = RESOURCE_DIM_TEX_2D;
-    desc.Width = targets->work_width;
-    desc.Height = targets->work_height;
+    desc.Width = (targets->work_width + divide - 1) / divide;
+    desc.Height = (targets->work_height + divide - 1) / divide;
     desc.MipLevels = levels;
     desc.Format = format;
     desc.Usage = USAGE_DEFAULT;
@@ -889,7 +958,9 @@ std::shared_ptr<const AmbientOcclusion::Targets> AmbientOcclusion::TargetsFor(ui
             create(targets->surface_depth, "NativeXRenderer ambient occlusion surfaces' depth", TEX_FORMAT_R32_FLOAT,
                    1) &&
             create(targets->applied_depth, "NativeXRenderer ambient occlusion depth when applied at the copy",
-                   TEX_FORMAT_R32_FLOAT, 1);
+                   TEX_FORMAT_R32_FLOAT, 1) &&
+            create(targets->changed_tiles, "NativeXRenderer ambient occlusion changed tiles", TEX_FORMAT_RGBA8_UNORM, 1,
+                   8);
   if (ok && settings_.denoise_passes > 2) {
     ok = create(targets->blur2, "NativeXRenderer ambient occlusion blur 2", TEX_FORMAT_RGBA8_UNORM, 1);
   }
@@ -1009,6 +1080,8 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   constants.params2[2] = int32_t(targets.height);
   constants.params3[0] = surfaces ? 1.0f : 0.0f;
   constants.params3[2] = mode == ApplyMode::kAfterCopy && targets.applied_depth ? 1.0f : 0.0f;  // D-next-2
+  const int passes = settings_.denoise_passes > 0 ? settings_.denoise_passes : (temporal ? 1 : 2);
+  constants.params3[3] = constants.params3[2] != 0.0f ? float(passes) : 0.0f;
   {
     void* data = nullptr;
     context->MapBuffer(constants_, MAP_WRITE, MAP_FLAG_DISCARD, data);
@@ -1027,6 +1100,16 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   }
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
+  ITextureView* tiles = targets.changed_tiles->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+  if (constants.params3[3] > 0.0f) {
+    SetVariable(tiles_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+    SetVariable(tiles_.srb, SHADER_TYPE_COMPUTE, "applied_depth",
+                targets.applied_depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+    SetVariable(tiles_.srb, SHADER_TYPE_COMPUTE, "out_tiles",
+                targets.changed_tiles->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+    Dispatch(context, tiles_, (width + 7) / 8, (height + 7) / 8);
+  }
+
   const bool traced = scene && rays_.srb;  // D-next-16
   const bool fewest = quality == RayQuality::kLow && rays_fewest_.srb;
   Pass& occlusion = !traced                                              ? main_
@@ -1035,6 +1118,7 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
                                                                          : rays_;
   if (traced) SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
+  SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "changed_tiles", tiles);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",
               targets.term->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
   Dispatch(context, occlusion, (width + 7) / 8, (height + 7) / 8);
@@ -1043,18 +1127,19 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   // "medium"); with one, none; Settings::denoise_passes chooses (D187), alternating between blur and blur2. Each pass
   // reads the edges from the term and the occlusion from the pass before.
   ITextureView* ao = term;
-  const int passes = settings_.denoise_passes > 0 ? settings_.denoise_passes : (temporal ? 1 : 2);
   for (int pass = 0; pass + 1 < passes; ++pass) {
     ITexture* out = (pass % 2 == 1 && targets.blur2) ? targets.blur2.RawPtr() : targets.blur.RawPtr();
     if (out->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE) == ao) break;  // no second texture: stop rather than alias
     SetVariable(denoise_.srb, SHADER_TYPE_COMPUTE, "src_edges", term);
     SetVariable(denoise_.srb, SHADER_TYPE_COMPUTE, "src_ao", ao);
+    SetVariable(denoise_.srb, SHADER_TYPE_COMPUTE, "changed_tiles", tiles);
     SetVariable(denoise_.srb, SHADER_TYPE_COMPUTE, "out_ao", out->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
     Dispatch(context, denoise_, (width + 15) / 16, (height + 7) / 8);
     ao = out->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
   }
   SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "src_edges", term);
   SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "src_ao", ao);
+  SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "changed_tiles", tiles);
   SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "scene_color", color_srv);
   SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "view_depth", view_depth);
   SetVariable(denoise_final_.srb, SHADER_TYPE_COMPUTE, "surface_color",

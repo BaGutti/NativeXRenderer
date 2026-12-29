@@ -7990,3 +7990,17 @@ gives it for the second. A first frame without one leaves the second's own, as b
 | Everpop Awards | 2.62 | 3.04 | 15.41 | 17.02 |
 
 **Limits:** two venues, one shot of each. A scene drawn whole in one frame is as before.
+
+## D-next-40 — The occlusion's second application, computed only where it is applied (2026-12-29, BaGutti)
+
+**Before:** with the occlusion applied at the view's first copy (D-next-2), the view's end computed it whole again, and
+the last pass then left every pixel whose depth had not changed since. In four sessions' logs that second time came in
+72, 62, 37 and 100 % of the views.
+
+**Decision:** a pass marks the tiles of 8x8 working pixels that hold a changed depth. The occlusion is computed only for
+the pixels whose surroundings, as wide as the denoise's passes read (one pixel each, four at most), touch a marked tile;
+each pass of the denoise likewise with the passes left after it. The depth's levels are still made whole, since the
+occlusion reads them far from its pixel. The mark's tolerance is half the last pass's, so none that it takes is missed.
+
+**Same picture:** what is applied comes from the same operations on the same values. A model of the passes, with rubbish
+in the pixels left out, gave no difference in 80 random cases. Not measured in the game yet, neither time nor picture.
