@@ -7930,3 +7930,26 @@ the whole frame's GPU time, steady part):
   hold there: Low, with a try of Medium now and then.
 
 **Limits:** not measured on an RTX 2060 or any other card.
+
+## D-next-39 — The camera of a view over two frames is its first frame's (2026-12-29, BaGutti)
+
+**Symptom:** with GH: Warriors of Rock's scene over two frames (D159, `ghwor_scene_every_frame` off) the ambient
+occlusion was not the one of the same scene drawn whole, and the floor's reflections (D-next-37) all but vanished.
+
+**Cause:** the camera is the projection most of the view's draws have (D-next-27), counted again from the second frame's
+start. In the two shots logged, most of what that frame draws has a square projection, a spotlight's by its look:
+half fields of view (tangents) of 0.30 x 0.30 and 0.69 x 0.69 and planes at 0.3 and 30 to 50, where the camera's are
+0.82 x 0.46 and 0.1 and 400. Every surface was put at a wrong place.
+
+**Decision:** `PauseView` keeps the first frame's camera, whose draws are the venue's, and `AmbientOcclusionCamera`
+gives it for the second. A first frame without one leaves the second's own, as before.
+
+**Results** (1920x1080, paused pictures of one moment each, the old camera and the new one in turn; mean difference of
+255 from the picture without the effect):
+
+| Venue | Occlusion, old camera | New | Floor's reflections, old camera | New |
+|---|---|---|---|---|
+| CBGB | 2.19 | 3.32 | 0.72 | 4.64 |
+| Everpop Awards | 2.62 | 3.04 | 15.41 | 17.02 |
+
+**Limits:** two venues, one shot of each. A scene drawn whole in one frame is as before.

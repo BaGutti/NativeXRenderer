@@ -81,6 +81,8 @@ that line.
 
 ### Fixed
 
+- With a view over two frames (D159), the ambient occlusion and the depth of field took a spotlight's projection for the
+  camera's in some shots (D-next-39).
 - An image in place of a texture that the game keeps as B, G, R, A (8_8_8_8, 1_5_5_5) had its red and blue swapped. An image
   already made with them swapped to make up for it shows them swapped now. `texture_dump` writes the 8_8_8_8 files with their
   colors as drawn.
