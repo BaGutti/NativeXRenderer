@@ -298,6 +298,16 @@ class Settings final : public rex::SettingOwner {
                     "it (D-next-17, D-next-18): their strength, 1 a polished floor's. 0: none, and if above 0 at "
                     "startup they can be turned off and on while the game runs. Needs a graphics card with ray queries");
   // renderer.cpp
+  REX_SETTING(f64, screen_reflections, 0.0,
+              "The main 3D view's floor reflects what the view itself shows, without ray tracing (D-next-40): for "
+                    "graphics cards without ray queries. What is out of the picture or hidden is not reflected. Its "
+                    "strength, 1 a polished floor's, 2 at most. 0: none; if it is above 0 at startup it can be turned "
+                    "off and on while the game runs. Not drawn while native_x_renderer_reflections is");
+  // renderer.cpp
+  REX_SETTING(i32, screen_rays_debug, 0,
+              "With native_x_renderer_screen_reflections: 1, the reflections alone in place of the view; 2, on every "
+                    "other two rows only, to compare the view with and without them in one picture. 0: off");
+  // renderer.cpp
   REX_SETTING(f64, bounced_light, 0.0,
               "Experimental: the main 3D view's surfaces light one another, by rays through its scene (D-next-19): a "
                     "lit screen colors the floor and the band beside it. Its strength, 0 to 4, 1 as measured. 0: none, if "
@@ -584,6 +594,8 @@ inline constexpr struct {
     {"native_x_renderer_ao_debug", "native_x_renderer.ao_debug"},
     {"native_x_renderer_ao_rays", "native_x_renderer.ao_rays"},
     {"native_x_renderer_reflections", "native_x_renderer.reflections"},
+    {"native_x_renderer_screen_reflections", "native_x_renderer.screen_reflections"},
+    {"native_x_renderer_screen_rays_debug", "native_x_renderer.screen_rays_debug"},
     {"native_x_renderer_bounced_light", "native_x_renderer.bounced_light"},
     {"native_x_renderer_ray_shadows", "native_x_renderer.ray_shadows"},
     {"native_x_renderer_lighter_rays", "native_x_renderer.lighter_rays"},

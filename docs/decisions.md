@@ -7984,3 +7984,29 @@ gives it for the second. A first frame without one leaves the second's own, as b
 | Everpop Awards | 2.62 | 3.04 | 15.41 | 17.02 |
 
 **Limits:** two venues, one shot of each. A scene drawn whole in one frame is as before.
+
+## D-next-40 — The floor's reflections without ray tracing (2026-12-29, BaGutti)
+
+**Decision:** `screen_reflections` (0, off, by default; 1 a polished floor's) adds what the floor mirrors, found in the
+view itself (`screen_rays.cpp`), for graphics cards without ray queries. Not drawn while `reflections` is.
+- A pixel is floor when the normal from the depths beside it is the world's up and what is around it lies in the same
+  plane. It sends one ray, 48 steps over the view's depth, then a search between the last two.
+- A hit counts only where the ray's depth meets the surface's and the surface faces the ray: otherwise what passes
+  behind a leg or a boot left bright patches beside it.
+- The roughness and the filter are D-next-21's. It fades out towards the picture's edges.
+- It needs only the view's color and depth, so it is drawn at the end of a view over two frames too (D159), where the
+  ray traced reflections are not.
+
+**Rejected:** less on rugs. CBGB's rug has a material without a term that depends on the eye, but so has some of its
+wood; the ray traced reflections treat both alike too.
+
+**Results** (RX 9070 XT, Everpop Awards, one paused picture, the scene whole in each frame; ms of GPU time a frame):
+
+| | 1920x1080 | 3840x2160 |
+|---|---|---|
+| Neither | 2.99 | 8.30 |
+| `screen_reflections` 1 | 3.21 | 11.05 |
+| `reflections` 1 (ray traced) | 6.78 | 13.83 |
+
+**Limits:** what is out of the picture or hidden is not mirrored: from straight above, nothing is. Only floors mirror,
+not clothes or instruments. The cost follows the resolution. Not measured on a card without ray tracing.
