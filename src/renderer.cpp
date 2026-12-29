@@ -4126,11 +4126,11 @@ void LogMeasured(uint32_t frame, const Pacing& pacing, const FrameTimer::Result&
   const uint64_t ticks = Ticks(), process = machine::ProcessCycles(), renderer = machine::ThreadCycles(),
                  record = g_device ? g_device->queue().ThreadCycles() : 0;
   const uint64_t texture_loads = g_draw ? g_draw->texture_loads() : 0;
-  const double ms_per_tick = MsPerTick();
+  const double ms_per_tick = MsPerTick(), ms_per_cycle = machine::MsPerCycle(ms_per_tick);
   const double wall_ms = last_ticks ? double(ticks - last_ticks) * ms_per_tick : 0.0;
   // A thread's processor time over the window, in ms (0 for a thread started or stopped meanwhile).
   auto busy_ms = [&](uint64_t now, uint64_t last) {
-    return wall_ms > 0.0 && last && now >= last ? double(now - last) * ms_per_tick : 0.0;
+    return wall_ms > 0.0 && last && now >= last ? double(now - last) * ms_per_cycle : 0.0;
   };
   const double process_ms = busy_ms(process, last_process), renderer_ms = busy_ms(renderer, last_renderer),
                record_ms = busy_ms(record, last_record);

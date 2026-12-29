@@ -101,8 +101,8 @@ class RecordQueue {
     uint64_t sleeps = 0;  // D181: the record thread found no batch and went to sleep
   };
   Stats TakeStats();
-  // D181: the record thread's processor time so far, in time stamp counter ticks (QueryThreadCycleTime), 0 without
-  // it. On the thread that starts and stops it.
+  // D181: the record thread's processor time so far, in the units of machine::ThreadCycles, 0 without it. On the
+  // thread that starts and stops it.
   uint64_t ThreadCycles();
 
  private:

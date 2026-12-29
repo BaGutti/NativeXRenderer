@@ -10,6 +10,8 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+
+#include <ctime>
 #endif
 
 namespace native_x_renderer {
@@ -190,6 +192,13 @@ uint64_t RecordQueue::ThreadCycles() {
   ULONG64 cycles = 0;
   if (thread_.joinable() && QueryThreadCycleTime(static_cast<HANDLE>(thread_.native_handle()), &cycles)) {
     return uint64_t(cycles);
+  }
+#else
+  clockid_t clock;
+  timespec time{};
+  if (thread_.joinable() && pthread_getcpuclockid(thread_.native_handle(), &clock) == 0 &&
+      clock_gettime(clock, &time) == 0) {
+    return uint64_t(time.tv_sec) * 1'000'000'000ull + uint64_t(time.tv_nsec);
   }
 #endif
   return 0;

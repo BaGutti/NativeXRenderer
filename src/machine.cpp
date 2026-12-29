@@ -19,6 +19,12 @@
 #endif
 #include <windows.h>
 #include <intrin.h>
+#else
+#include <ctime>
+#endif
+#ifdef __linux__
+#include <sched.h>
+#include <unistd.h>
 #endif
 
 namespace native_x_renderer::machine {
@@ -26,6 +32,14 @@ namespace native_x_renderer::machine {
 namespace {
 
 uint32_t Bits(uint64_t mask) { return uint32_t(std::bitset<64>(mask).count()); }
+
+#ifndef _WIN32
+uint64_t Nanoseconds(clockid_t clock) {
+  timespec time{};
+  if (clock_gettime(clock, &time) != 0) return 0;
+  return uint64_t(time.tv_sec) * 1'000'000'000ull + uint64_t(time.tv_nsec);
+}
+#endif
 
 }  // namespace
 
@@ -97,16 +111,29 @@ uint64_t ProcessCycles() {
 #ifdef _WIN32
   ULONG64 cycles = 0;
   if (QueryProcessCycleTime(GetCurrentProcess(), &cycles)) return uint64_t(cycles);
-#endif
   return 0;
+#else
+  return Nanoseconds(CLOCK_PROCESS_CPUTIME_ID);
+#endif
 }
 
 uint64_t ThreadCycles() {
 #ifdef _WIN32
   ULONG64 cycles = 0;
   if (QueryThreadCycleTime(GetCurrentThread(), &cycles)) return uint64_t(cycles);
-#endif
   return 0;
+#else
+  return Nanoseconds(CLOCK_THREAD_CPUTIME_ID);
+#endif
+}
+
+double MsPerCycle(double ms_per_tick) {
+#ifdef _WIN32
+  return ms_per_tick;
+#else
+  (void)ms_per_tick;
+  return 1e-6;
+#endif
 }
 
 uint32_t Affinity(uint64_t& mask) {
@@ -114,6 +141,12 @@ uint32_t Affinity(uint64_t& mask) {
 #ifdef _WIN32
   DWORD_PTR process = 0, system = 0;
   if (GetProcessAffinityMask(GetCurrentProcess(), &process, &system)) mask = uint64_t(process);
+#elif defined(__linux__)
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  if (sched_getaffinity(getpid(), sizeof(set), &set) == 0) {
+    for (int i = 0; i < 64; ++i) mask |= uint64_t(CPU_ISSET(i, &set) ? 1 : 0) << i;
+  }
 #endif
   return Bits(mask);
 }

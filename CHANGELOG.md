@@ -91,6 +91,8 @@ that line.
 - An image larger than a texture without mips shimmered: its own mips are used.
 - On Linux: a fullscreen game drew at the size its window had before its first frame (D-next-13), and could crash as it
   closed (D-next-14).
+- On Linux the log gave 0 cores, 0 % for the renderer's and the record thread, and no logical processors (D181): they
+  are measured there too.
 
 ## 0.12.1 (2026-12-08)
 

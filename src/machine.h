@@ -15,10 +15,13 @@ namespace native_x_renderer::machine {
 // "<brand>, N cores (P of the faster kind, E of the other) and L logical processors; the process on A of them (mask);
 // R GB of memory".
 std::string Describe();
-// The process's processor time so far, and the calling thread's, in time stamp counter ticks (QueryProcessCycleTime,
-// QueryThreadCycleTime: invariant TSC ticks while the threads ran); 0 where unknown.
+// The process's processor time so far, and the calling thread's: on Windows in time stamp counter ticks
+// (QueryProcessCycleTime, QueryThreadCycleTime: invariant TSC ticks while the threads ran), elsewhere in nanoseconds
+// (their CPU-time clocks); 0 where unknown.
 uint64_t ProcessCycles();
 uint64_t ThreadCycles();
+// The milliseconds in one unit of the above; `ms_per_tick`: in a tick of the time stamp counter.
+double MsPerCycle(double ms_per_tick);
 // The logical processors the process may run on now, and its affinity mask (the first processor group's).
 uint32_t Affinity(uint64_t& mask);
 // How many of the processors in `mask` (the first group's) Windows has parked now (GetSystemCpuSetInformation's flag);
