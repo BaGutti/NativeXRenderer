@@ -10,7 +10,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <utility>
+#include <tuple>
 #include <vector>
 
 namespace native_x_renderer {
@@ -48,15 +48,20 @@ float Disc(float raw) {
 }
 )";
 
-// Half the size: the color and the disc's radius in this size's pixels, the nearest of the four.
+// Half the size: the color and the disc's radius in this size's pixels, the nearest of the four. And the largest radius
+// in each tile of 8x8, before the focus or behind it, a little more for what the texture's 16 bits round.
 constexpr char kHalve[] = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D scene_color;
 layout(binding = 2) uniform sampler2D scene_depth;
 layout(binding = 3, rgba16f) uniform writeonly image2D out_half;
+layout(binding = 4, rgba16f) uniform writeonly image2D out_tiles;
+shared uint largest_disc;  // a float's bits, in the order of the floats from 0 up
 void main() {
+  if (gl_LocalInvocationIndex == 0u) largest_disc = 0u;
+  memoryBarrierShared();
+  barrier();
   ivec2 pixel = ivec2(gl_GlobalInvocationID.xy), whole = ivec2(size);
-  if (any(greaterThanEqual(pixel, imageSize(out_half)))) return;
   vec3 colors[4];
   float discs[4];
   float nearest = 1e6;
@@ -69,7 +74,40 @@ void main() {
   // Only what is at the nearest one's distance, or a sharp edge's color would be in the blur.
   vec4 sum = vec4(0.0);
   for (int i = 0; i < 4; ++i) sum += vec4(colors[i], 1.0) * exp(-(discs[i] - nearest));
-  imageStore(out_half, pixel, vec4(sum.rgb / sum.a, nearest * 0.5));
+  if (all(lessThan(pixel, imageSize(out_half)))) {
+    imageStore(out_half, pixel, vec4(sum.rgb / sum.a, nearest * 0.5));
+    atomicMax(largest_disc, floatBitsToUint(abs(nearest) * 0.5));
+  }
+  memoryBarrierShared();
+  barrier();
+  if (gl_LocalInvocationIndex == 0u) {
+    float most = uintBitsToFloat(largest_disc);
+    imageStore(out_tiles, ivec2(gl_WorkGroupID.xy), vec4(most * 1.002 + 0.002));
+  }
+}
+)";
+
+// D-next-41. For each tile, the largest disc of those that reach it: a tile's own, or a near one's as wide as the way
+// to it.
+constexpr char kReach[] = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D tile_discs;
+layout(binding = 2, rgba16f) uniform writeonly image2D out_reach;
+void main() {
+  ivec2 tile = ivec2(gl_GlobalInvocationID.xy), tiles = imageSize(out_reach);
+  if (any(greaterThanEqual(tile, tiles))) return;
+  int around = int(ceil((radius * 0.5 + 2.0) / 8.0));
+  float most = 0.0;
+  for (int y = max(tile.y - around, 0); y <= min(tile.y + around, tiles.y - 1); ++y) {
+    for (int x = max(tile.x - around, 0); x <= min(tile.x + around, tiles.x - 1); ++x) {
+      float disc = texelFetch(tile_discs, ivec2(x, y), 0).x;
+      ivec2 away = abs(ivec2(x, y) - tile);
+      // The nearest two pixels of both are 8 * (away - 1) + 1 apart; a disc's soft edge and the sample's own pixel are
+      // half a pixel each.
+      if (float(max(away.x, away.y) - 1) * 8.0 <= disc + 0.25) most = max(most, disc);
+    }
+  }
+  imageStore(out_reach, tile, vec4(most * 1.002));
 }
 )";
 
@@ -78,6 +116,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 1) uniform sampler2D half_color;
 layout(binding = 2, rgba16f) uniform writeonly image2D out_far;
 layout(binding = 3, rgba16f) uniform writeonly image2D out_near;
+layout(binding = 4) uniform sampler2D tile_reach;
 const int kSamples = 112;
 // Small lights keep their brightness in the blur, as through a lens: the picture's white is brighter than it says.
 float Weight(vec3 color) {
@@ -93,8 +132,11 @@ void main() {
   vec4 far = behind ? vec4(center.rgb, 1.0) * Weight(center.rgb) : vec4(0.0);
   vec4 near = center.a < -0.25 ? vec4(center.rgb, 1.0) * Weight(center.rgb) : vec4(0.0);
   float cover = 0.0;
+  float reach = texelFetch(tile_reach, pixel >> 3, 0).x;
   for (int i = 0; i < kSamples; ++i) {
     float at = largest * sqrt((float(i) + 0.5) / float(kSamples)), angle = float(i) * 2.39996323;
+    // From here on every share is 0: no disc is as wide as the samples are far.
+    if (at - 0.5 > reach) break;
     vec2 place = (vec2(pixel) + 0.5 + at * vec2(cos(angle), sin(angle))) / vec2(half_size);
     vec4 texel = textureLod(half_color, place, 0.0);
     float weight = Weight(texel.rgb);
@@ -191,6 +233,8 @@ RefCntAutoPtr<IPipelineState> CreateCompute(IRenderDevice* device, const char* s
       {SHADER_TYPE_COMPUTE, "scene_depth", Clamped(FILTER_TYPE_POINT)},
       // The radius is not to be mixed between a near place and a far one.
       {SHADER_TYPE_COMPUTE, "half_color", Clamped(FILTER_TYPE_POINT)},
+      {SHADER_TYPE_COMPUTE, "tile_discs", Clamped(FILTER_TYPE_POINT)},
+      {SHADER_TYPE_COMPUTE, "tile_reach", Clamped(FILTER_TYPE_POINT)},
   };
   info.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
   info.PSODesc.ResourceLayout.ImmutableSamplers = samplers;
@@ -214,16 +258,19 @@ bool DepthOfField::Initialize(IRenderDevice* device) {
   desc.CPUAccessFlags = CPU_ACCESS_WRITE;
   device->CreateBuffer(desc, nullptr, &constants_);
   halve_ = CreateCompute(device, kHalve, "NativeXRenderer depth of field halved");
+  reach_ = CreateCompute(device, kReach, "NativeXRenderer depth of field reach");
   gather_ = CreateCompute(device, kGather, "NativeXRenderer depth of field gathered");
-  if (constants_ && halve_ && gather_) {
+  if (constants_ && halve_ && reach_ && gather_) {
     halve_->CreateShaderResourceBinding(&halve_srb_, true);
-    if (halve_srb_) gather_->CreateShaderResourceBinding(&gather_srb_, true);
+    if (halve_srb_) reach_->CreateShaderResourceBinding(&reach_srb_, true);
+    if (reach_srb_) gather_->CreateShaderResourceBinding(&gather_srb_, true);
   }
   if (!active()) {
     REXLOG_ERROR("[native_x_renderer] the depth of field could not be set up: the game's");
     return false;
   }
   Set(halve_srb_, SHADER_TYPE_COMPUTE, "DofConstants", constants_);
+  Set(reach_srb_, SHADER_TYPE_COMPUTE, "DofConstants", constants_);
   Set(gather_srb_, SHADER_TYPE_COMPUTE, "DofConstants", constants_);
   REXLOG_INFO("[native_x_renderer] depth of field of its own in place of the game's (D-next-27)");
   return true;
@@ -272,17 +319,19 @@ bool DepthOfField::MakeTextures(uint32_t width, uint32_t height) {
   if (near_ && near_->GetDesc().Width == width && near_->GetDesc().Height == height) return true;
   TextureDesc desc;
   desc.Type = RESOURCE_DIM_TEX_2D;
-  desc.Width = width;
-  desc.Height = height;
   desc.Format = TEX_FORMAT_RGBA16_FLOAT;
   desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
-  const std::pair<RefCntAutoPtr<ITexture>*, const char*> textures[] = {
-      {std::addressof(half_), "NativeXRenderer depth of field half"},
-      {std::addressof(far_), "NativeXRenderer depth of field behind"},
-      {std::addressof(near_), "NativeXRenderer depth of field before"},
+  const std::tuple<RefCntAutoPtr<ITexture>*, const char*, uint32_t> textures[] = {
+      {std::addressof(half_), "NativeXRenderer depth of field half", 1},
+      {std::addressof(tiles_), "NativeXRenderer depth of field tiles", 8},
+      {std::addressof(tile_reach_), "NativeXRenderer depth of field tiles' reach", 8},
+      {std::addressof(far_), "NativeXRenderer depth of field behind", 1},
+      {std::addressof(near_), "NativeXRenderer depth of field before", 1},
   };
-  for (const auto& [texture, name] : textures) {
+  for (const auto& [texture, name, divide] : textures) {
     texture->Release();
+    desc.Width = (width + divide - 1) / divide;
+    desc.Height = (height + divide - 1) / divide;
     desc.Name = name;
     device_->CreateTexture(desc, nullptr, texture->operator&());
     if (!*texture) return false;
@@ -322,11 +371,19 @@ bool DepthOfField::Draw(IDeviceContext* context, ITextureView* color, ITextureVi
   Set(halve_srb_, SHADER_TYPE_COMPUTE, "scene_color", color_srv);
   Set(halve_srb_, SHADER_TYPE_COMPUTE, "scene_depth", depth);
   Set(halve_srb_, SHADER_TYPE_COMPUTE, "out_half", Write(half_));
+  Set(halve_srb_, SHADER_TYPE_COMPUTE, "out_tiles", Write(tiles_));
   context->SetPipelineState(halve_);
   context->CommitShaderResources(halve_srb_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   context->DispatchCompute(groups);
 
+  Set(reach_srb_, SHADER_TYPE_COMPUTE, "tile_discs", Read(tiles_));
+  Set(reach_srb_, SHADER_TYPE_COMPUTE, "out_reach", Write(tile_reach_));
+  context->SetPipelineState(reach_);
+  context->CommitShaderResources(reach_srb_, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+  context->DispatchCompute(DispatchComputeAttribs((width + 63) / 64, (height + 63) / 64, 1));
+
   Set(gather_srb_, SHADER_TYPE_COMPUTE, "half_color", Read(half_));
+  Set(gather_srb_, SHADER_TYPE_COMPUTE, "tile_reach", Read(tile_reach_));
   Set(gather_srb_, SHADER_TYPE_COMPUTE, "out_far", Write(far_));
   Set(gather_srb_, SHADER_TYPE_COMPUTE, "out_near", Write(near_));
   context->SetPipelineState(gather_);

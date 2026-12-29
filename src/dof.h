@@ -47,10 +47,12 @@ class DepthOfField {
   bool MakeTextures(uint32_t width, uint32_t height);
 
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
-  Diligent::RefCntAutoPtr<Diligent::IPipelineState> halve_, gather_;
-  Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> halve_srb_, gather_srb_;
+  Diligent::RefCntAutoPtr<Diligent::IPipelineState> halve_, reach_, gather_;
+  Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> halve_srb_, reach_srb_, gather_srb_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
   Diligent::RefCntAutoPtr<Diligent::ITexture> half_, far_, near_;
+  // Of 8x8 pixels of half_: their largest disc, and the largest that reaches them.
+  Diligent::RefCntAutoPtr<Diligent::ITexture> tiles_, tile_reach_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> apply_;
 };
 

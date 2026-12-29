@@ -84,6 +84,7 @@ that line.
 ### Changed
 
 - The ambient occlusion applied again at a view's end is computed only near the pixels it is for (D-next-40).
+- The depth of field takes no samples farther than the widest disc near a pixel (D-next-41).
 
 ### Fixed
 

@@ -8004,3 +8004,17 @@ occlusion reads them far from its pixel. The mark's tolerance is half the last p
 
 **Same picture:** what is applied comes from the same operations on the same values. A model of the passes, with rubbish
 in the pixels left out, gave no difference in 80 random cases. Not measured in the game yet, neither time nor picture.
+
+## D-next-41 — The depth of field's samples end where no disc reaches (2026-12-29, BaGutti)
+
+**Before:** each pixel at half the size took 112 samples as far as the largest disc a shot allows, in focus or not.
+
+**Decision:** halving the picture also keeps each 8x8 tile's largest disc, before the focus or behind it. A small pass
+gives each tile the largest of those that reach it, its own or a neighbor's as wide as the way to it, so what is blurred
+before the focus still spreads over what is sharp. The samples go outwards, so a pixel stops at the first one farther
+than that disc and its soft edge: the share of every later one is 0.
+
+**Same picture:** only samples that add 0 are left out. In 60 random pictures, computed apart with discs up to 30
+pixels, none left out had a share above 0. Not measured in the game yet, neither time nor picture.
+
+**Limits:** a shot blurred everywhere by the largest disc gains nothing.
