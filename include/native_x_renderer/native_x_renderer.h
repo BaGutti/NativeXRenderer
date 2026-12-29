@@ -168,6 +168,13 @@ struct Profile {
   // (D185; GH Warriors of Rock: stage 12's and two materials', one read by a 128x128 downsample). Never antialiased,
   // and with scene_resolve_once they do not count as the frame's first copy. 0: unused.
   std::array<uint32_t, 4> scene_resolve_skip_outer_callers{};
+  // The outer return address of the scene's copies through scene_resolve_caller when the game draws a scene smaller than
+  // the output, for a picture in a menu (D-next-37; GH Warriors of Rock's band portraits): antialiased too, every one.
+  // 0: only copies of the output's size are.
+  uint32_t small_scene_resolve_outer_caller = 0;
+  // Those scenes' size in guest pixels: drawn at twice the render scale, up to 4, and averaged as they are copied. 0: at
+  // the render scale.
+  uint32_t small_scene_width = 0, small_scene_height = 0;
   // The game's hooks mark its views (BeginView with the scene's matrix, EndViewGeometry): DLSS and FSR 3.1 jitter the
   // main 3D view between them and run at its end (D47). False: the view is found from the draws, with
   // upscale_resolve_caller (D119).

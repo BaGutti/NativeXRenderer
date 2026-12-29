@@ -7930,3 +7930,23 @@ the whole frame's GPU time, steady part):
   hold there: Low, with a try of Medium now and then.
 
 **Limits:** not measured on an RTX 2060 or any other card.
+
+## D-next-37 — A scene smaller than the output: drawn at twice the scale and antialiased (2026-12-29, BaGutti)
+
+**Decision:** a profile may name the scenes a game draws for a picture in a menu: the outer caller of their copies
+(`small_scene_resolve_outer_caller`) and their size (`small_scene_width`, `small_scene_height`).
+
+- Their surfaces are at twice the render scale, 4 at most. Their copies are at the render scale, as before: each texel is
+  the average of the pixels it covers.
+- The copy before the game's screen effects is antialiased too, by an instance of its own: with DLSS or FSR it is SMAA,
+  otherwise the mode chosen. `off` leaves it out.
+
+**Why:** GH Warriors of Rock's band screen draws four characters into 220x415 pictures and shows them near their size, so
+every edge showed its steps. Only copies of the output's size were antialiased. With DLSS or FSR nothing was: the
+antialiasing is theirs, and they only take the main 3D view.
+
+**Rejected:**
+- SMAA alone: it smooths the bright edges, but the pictures are dark and most of the hair is under its threshold.
+- The copies at twice the scale as well, averaged by the menu's own sampling: thin bright lines in the hair came out dotted.
+
+**Limits:** four times the pixels in those pictures; the cost was not measured. Seen on an RX 9070 XT at 1920x1080 only.

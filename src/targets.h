@@ -114,6 +114,13 @@ struct HostTarget {
 // The memory of a texture: its mips, slices and samples, compressed blocks included.
 uint64_t TextureBytes(const Diligent::TextureDesc& desc);
 
+// The guest size of the scenes smaller than the output, and the scale they are drawn at (D-next-37). 0: none.
+struct SmallScene {
+  uint32_t width = 0, height = 0;
+  RenderScale scale;
+  bool Is(uint32_t w, uint32_t h) const { return width && w == width && h == height; }
+};
+
 // What a pass freeing unused textures freed (D52).
 struct Freed {
   uint32_t count = 0;
@@ -132,6 +139,8 @@ class RenderTargets {
   void SetReducedScale(const RenderScale& scale) { reduced_scale_ = scale; }
   // The scale of the shadow maps (D92).
   void SetShadowScale(const RenderScale& scale) { shadow_scale_ = scale; }
+  // The scenes smaller than the output (D-next-37): the surfaces of their size at their own scale.
+  void SetSmallScene(const SmallScene& scene) { small_scene_ = scene; }
   // The host target of a guest surface, created on first use, at the scale of its kind. nullptr for an unknown
   // format.
   HostTarget* Get(const GuestSurface& surface, Kind kind = Kind::kRender);
@@ -166,6 +175,7 @@ class RenderTargets {
   Diligent::IRenderDevice* device_ = nullptr;
   bool depth_unorm24_ = true;  // the device has D24_UNORM_S8_UINT depth targets (D103)
   RenderScale scale_, reduced_scale_, shadow_scale_;
+  SmallScene small_scene_;
   std::map<Key, HostTarget> targets_;
   // The targets found last (D139): a draw's surfaces are mostly those of the draws before it, and the map's look-up,
   // seven numbers and a kind compared at every step, was 2.5 % of the renderer thread. Forgotten when targets are

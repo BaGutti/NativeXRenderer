@@ -122,6 +122,7 @@ Upscaler g_upscaler;   // NVIDIA DLSS (Phase 5, D46)
 bool g_spatial = false;
 Scaling g_scene_scaling;
 Antialiasing g_scene_aa;  // on only where it takes the scene copy's antialiasing
+Antialiasing g_small_scene_aa;  // the scenes smaller than the output (D-next-37)
 bool g_scene_aa_before_upscale = false;
 uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
@@ -2010,6 +2011,15 @@ void ExecuteResolve(const Command& c) {
       g_scene_antialiased = true;
     }
   }
+  // D-next-37: a scene smaller than the output, for a picture in a menu.
+  if (g_small_scene_aa.mode() != Antialiasing::Mode::kOff && !source->depth && slice == 0 && c.outer_caller &&
+      c.outer_caller == g_profile->small_scene_resolve_outer_caller && c.caller == g_profile->scene_resolve_caller &&
+      (target->guest_width < g_profile->output_width || target->guest_height < g_profile->output_height)) {
+    PassScope pass(PassTimer::kAntialiasing);
+    Record([texture = target->texture, view = target_view](IDeviceContext* context) {
+      g_small_scene_aa.Apply(context, texture, view);
+    });
+  }
   if (g_draw) g_draw->TargetsChanged();
   g_resolved.Touch(target, ResolveGuestBytes(c.fetch[0], c.fetch[5], format, width, height, slices, cube, volume));
   if (upscale_copy) {  // D-next-27
@@ -3383,6 +3393,15 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
                   shadow, g_scale.x, g_scale.y, g_shadow_scale.HostWidth(1024), g_shadow_scale.HostHeight(1024));
     }
   }
+  // The scenes smaller than the output drawn at twice the render scale, which their copies average (D-next-37).
+  if (profile.small_scene_width && profile.small_scene_height) {
+    SmallScene small{profile.small_scene_width, profile.small_scene_height, g_scale};
+    small.scale.x = std::max(g_scale.x, std::min(g_scale.x * 2.0f, 4.0f));
+    small.scale.y = std::max(g_scale.y, std::min(g_scale.y * 2.0f, 4.0f));
+    g_targets.SetSmallScene(small);
+    REXLOG_INFO("[native_x_renderer] scenes of {}x{} drawn at scale {:.4f} x {:.4f} (D-next-37)", small.width, small.height,
+                small.scale.x, small.scale.y);
+  }
   // The alpha of 2_10_10_10_FLOAT resolves at the host's precision (D137), when the profile asks for it.
   g_float_7e3_full_alpha = profile.float_7e3_full_alpha && GetSettings().float_7e3_full_alpha.Get();
   if (g_float_7e3_full_alpha) {
@@ -3737,6 +3756,10 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
       mode = Antialiasing::Mode::kOff;
     }
     g_aa.Initialize(device->device(), mode);
+    // D-next-37: the scenes smaller than the output are no part of the view DLSS and FSR upscale and antialias.
+    if (profile.small_scene_resolve_outer_caller) {
+      g_small_scene_aa.Initialize(device->device(), g_temporal ? Antialiasing::Mode::kSmaa : mode);
+    }
     // D174: where the upscale point is the copy antialiased, the reduced image is antialiased before the filter.
     if (g_spatial && g_auto_views && mode != Antialiasing::Mode::kOff &&
         profile.upscale_resolve_caller == profile.scene_resolve_caller) {

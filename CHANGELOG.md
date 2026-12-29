@@ -45,6 +45,9 @@ that line.
 - `Profile::fill_screen_edge` (D-next-11), off unless the game asks: at a render scale above 1, the picture's first row and
   column, which a full-screen background does not reach, no longer show the 3D scene behind a menu. The setting
   `native_x_renderer.fill_screen_edge` turns it off.
+- `Profile::small_scene_width`, `small_scene_height` and `small_scene_resolve_outer_caller` (D-next-37), 0 unless the game
+  names them: the scenes a game draws for a picture in a menu are drawn at twice the render scale and antialiased, with
+  DLSS and FSR too.
 - **Linux** (D-next-12), with the SDK's SDL window on X11 or Wayland. Nothing changes for a game on Windows. DLSS and FSR
   3.1 are not built there. The first three changes are Parker Rowe's.
 - `ray_tracing_debug` (experimental, off by default): the main view's scene rebuilt for ray tracing, seen in place of

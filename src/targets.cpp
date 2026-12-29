@@ -224,7 +224,11 @@ HostTarget* RenderTargets::Get(const GuestSurface& s, Kind kind) {
                      (reduced ? " reduced" : shadow ? " shadow" : native ? " native" : "") +
                      (extended ? " extended" : "");
   static const RenderScale kNativeScale;
-  const RenderScale& scale = reduced ? reduced_scale_ : shadow ? shadow_scale_ : native ? kNativeScale : scale_;
+  const RenderScale& scale = reduced                               ? reduced_scale_
+                             : shadow                              ? shadow_scale_
+                             : native                              ? kNativeScale
+                             : small_scene_.Is(s.width, s.height) ? small_scene_.scale
+                                                                   : scale_;
   desc.Name = name.c_str();
   desc.Type = RESOURCE_DIM_TEX_2D;
   desc.Width = scale.HostWidth(s.width);
