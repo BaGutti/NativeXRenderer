@@ -7396,10 +7396,15 @@ card. It is applied at the view's end, after the ambient occlusion and before th
   spotlight's. A view over two frames (D159) counts the draws of both.
 - With 0 at startup nothing is created and no draw is counted.
 
-**Results:** [TO MEASURE on this branch]
+**Results:** GH Warriors of Rock at 1080p on Linux with a Radeon RX 9070 XT, the scene frozen, the same build with this
+code skipped as the reference, no crash. Everpop, a quiet moment: at 0 not one pixel differs, twice; at 1 608,277 of
+2,073,600 differ, mean 5.3 of 255. Scenes with moving lights differ from themselves, and at 0 they differ about as much
+(mean 0.03 to 0.69 with it at 0, 0.03 to 0.25 the reference from itself), but in Everpop's most lively one, whose screens
+move, the comparison says nothing (6.5 the reference from itself, 10.4 to 11.3 at 0). Its cost is not measured yet.
 
 **Limits:** what is out of the picture or hidden is not mirrored: from straight above, nothing is. Only floors mirror,
-and all alike: what a floor is made of is not known, so at a grazing angle rock and carpet shine too. The lengths are meters, the unit of GH Warriors of Rock's
+and all alike: what a floor is made of is not known, so at a grazing angle rock and carpet shine too.
+The lengths are meters, the unit of GH Warriors of Rock's
 world; a game with another unit needs a scale. The cost follows the resolution.
 
 **Revisit if:** a game's world has another axis up or another unit.
@@ -7415,7 +7420,8 @@ shadows of its own.
 The two lights are fixed in the world, one on either side of a stage and high. They are not the game's lamps, which the
 renderer does not know: the shadows say that a thing touches the floor, not where a lamp is.
 
-**Results:** [TO MEASURE on this branch]
+**Results:** the same scenes and reference. Everpop's quiet moment: at 0 not one pixel differs; at 0.7 912,757 of 2,073,600
+do, mean 2.4 of 255; the drum kit and the feet stand on the floor. CBGB: mean 1.6 to 2.3. Its cost is not measured yet.
 
 **Limits:** only what the view shows casts one, and none farther than 35 m. The lengths are meters, as D-next's.
 
