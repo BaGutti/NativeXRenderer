@@ -7961,3 +7961,23 @@ lower one is the one used. It travels with the frame's commands, so that it star
 
 **Rejected:** limiting `bloom` too: with the bounced light at 1 the pictures looked the same with the bloom at 1.5 and
 at 1. Writing the setting: the player's own menu would show another value.
+
+## D-next-42 — The occlusion's rays cleaned before they are joined with the depth's (2026-12-30, BaGutti)
+
+**Symptom:** with `ao_rays` above 0, moving faces and hair showed dark blotches, as if dirty. Still ones did not.
+
+**Cause:** a few rays a pixel (D-next-16) give a visibility that is mostly noise, another one each frame, and the pass
+took the darker of it and of the slices' before any cleaning. The darker of a noisy value and a clean one is too dark
+wherever the noise is. The temporal upscaler averages it where nothing moves, but not on a face that moves and changes.
+
+**Decision:** the main pass keeps the rays' visibility apart (the term's third channel). Three passes clean it, 5x5
+pixels that are 1, 2 and 4 apart, over the pixels near the plane of the surface at the middle one. The last takes the
+darker of it and of the slices', whose fine creases stay as they were. The denoise after it is the same. Two more RGBA8
+textures of the occlusion's size, only with `ao_rays` above 0; without rays the shaders and the passes are the ones from
+before.
+
+**Rejected:**
+- Four passes of the present denoise: larger and softer blotches, because it cleans after the darker one is taken.
+- The same noise every frame: worse, the upscaler has nothing to average.
+
+**Limits:** what the rays alone find is softer than before. Seen on an RX 9070 XT on Linux only.
