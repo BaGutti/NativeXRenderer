@@ -24,7 +24,7 @@ struct Constants {
   float depth_unpack[4];  // as the ambient occlusion's
   float world[3][4];      // the world's space to view space
   uint32_t size[2], step, debug;
-  float strength, pad[3];
+  float strength, shadows, pad[2];
 };
 
 constexpr char kCommon[] = R"(#version 450
@@ -33,7 +33,7 @@ layout(std140, binding = 0) uniform ScreenRayConstants {
   vec4 ray, depth_unpack, world[3];
   uvec2 size;
   uint step_size, debug;
-  float strength;
+  float strength, shadows;
 };
 )";
 
@@ -207,11 +207,90 @@ void main() {
 }
 )";
 
+// D-next-41. The shadows where things touch, of ray_tracing.cpp's two lights (one on either side of the band): a short
+// ray towards each over the view's depth. What the view shows is taken as kThick deep.
+constexpr char kShade[] = R"(
+layout(r16f, binding = 2) uniform writeonly image2D out_result;
+const float kReach = 1.6;
+const float kThick = 0.25;
+const int kSteps = 20;
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(uvec2(pixel), size))) return;
+  float depth = ViewDepth(pixel), shade = 0.0;
+  vec3 here = ViewPlace(pixel, depth), normal = vec3(0.0);
+  // Farther away such a shadow is a few pixels wide.
+  float near = 1.0 - smoothstep(25.0, 35.0, depth);
+  if (depth > 0.0 && near > 0.0) normal = DepthNormal(pixel, depth);
+  if (dot(normal, normal) > 0.5) {
+    float noise = fract(52.9829189 * fract(dot(vec2(pixel), vec2(0.06711056, 0.00583715))));
+    vec3 origin = here + normal * (0.006 + 0.002 * depth);
+    for (int i = 0; i < 2; ++i) {
+      vec3 light = normalize(i == 0 ? vec3(0.75, 1.0, 0.55) : vec3(-0.55, 1.0, -0.75));
+      vec3 towards = vec3(dot(world[0].xyz, light), dot(world[1].xyz, light), dot(world[2].xyz, light));
+      // A surface turned away from it has no light of it to lose.
+      float facing = smoothstep(0.05, 0.5, dot(normal, towards));
+      if (facing <= 0.0) continue;
+      for (int k = 0; k < kSteps; ++k) {
+        float at = pow((float(k) + noise) / float(kSteps), 1.5) * kReach;
+        vec3 place = origin + towards * at;
+        if (place.z <= ray.z) break;
+        vec2 there = PixelOf(place);
+        if (any(lessThan(there, vec2(0.0))) || any(greaterThanEqual(there, vec2(size)))) break;
+        float behind = place.z - ViewDepth(ivec2(there));
+        if (behind < place.z && behind > 0.008 + 0.003 * place.z && behind < kThick) {
+          shade += facing * 0.5 * (1.0 - smoothstep(0.3, 1.0, at / kReach));
+          break;
+        }
+      }
+    }
+  }
+  imageStore(out_result, pixel, vec4(shade * near));
+}
+)";
+
+// Its noise away, among pixels of about the same depth, twice; the last time what the color is multiplied by, never
+// black: the game has shadows of its own, and its light is not all from above.
+constexpr char kShadeBlur[] = R"(
+layout(binding = 2) uniform sampler2D shades;
+layout(r16f, binding = 3) uniform writeonly image2D out_result;
+void main() {
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(uvec2(pixel), size))) return;
+  float depth = ViewDepth(pixel), shade = 0.0;
+  if (depth > 0.0) {
+    const float kernel[3] = float[3](0.375, 0.25, 0.0625);
+    float weights = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+      for (int x = -2; x <= 2; ++x) {
+        ivec2 at = clamp(pixel + ivec2(x, y) * int(step_size), ivec2(0), ivec2(size) - 1);
+        float beside = ViewDepth(at);
+        if (beside <= 0.0) continue;
+        float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-abs(depth / beside - 1.0) * 60.0);
+        shade += texelFetch(shades, at, 0).x * weight;
+        weights += weight;
+      }
+    }
+    shade /= weights;
+  }
+  if (step_size == 2u) {
+    if (debug == 2u && ((pixel.y >> 1) & 1) == 1) shade = 0.0;
+    shade = 1.0 - min(shade * 1.25 * shadows, 0.85);
+  }
+  imageStore(out_result, pixel, vec4(shade));
+}
+)";
+
 constexpr char kCompositeVS[] = R"(#version 450
 void main() {
   vec2 uv = vec2(float((gl_VertexIndex << 1) & 2), float(gl_VertexIndex & 2));
   gl_Position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }
+)";
+constexpr char kDarkenPS[] = R"(#version 450
+layout(binding = 0) uniform sampler2D result;
+layout(location = 0) out vec4 color;
+void main() { color = vec4(texelFetch(result, ivec2(gl_FragCoord.xy), 0).xxx, 1.0); }
 )";
 constexpr char kCompositePS[] = R"(#version 450
 layout(binding = 0) uniform sampler2D result;
@@ -272,7 +351,7 @@ bool Upload(IDeviceContext* context, IBuffer* buffer, const Constants& constants
 
 }  // namespace
 
-bool ScreenRays::Initialize(IRenderDevice* device) {
+bool ScreenRays::Initialize(IRenderDevice* device, bool reflections, bool shadows) {
   device_ = device;
   BufferDesc desc;
   desc.Name = "NativeXRenderer screen rays constants";
@@ -288,13 +367,24 @@ bool ScreenRays::Initialize(IRenderDevice* device) {
     pass.pso->CreateShaderResourceBinding(&pass.srb, true);
     if (pass.srb) Set(pass.srb, SHADER_TYPE_COMPUTE, "ScreenRayConstants", constants_);
   };
-  make(trace_, kDepth + std::string(kTrace), "NativeXRenderer screen reflections", {"scene_depth", "scene_color"});
-  make(blur_, kBlur, "NativeXRenderer screen reflections' filter", {"reflection", "spreads"});
-  if (!active()) {
-    REXLOG_ERROR("[native_x_renderer] the reflections from the view alone could not be set up: off");
-  } else {
+  const std::string depth = kDepth;
+  if (reflections) {
+    make(trace_, depth + kTrace, "NativeXRenderer screen reflections", {"scene_depth", "scene_color"});
+    make(blur_, kBlur, "NativeXRenderer screen reflections' filter", {"reflection", "spreads"});
+  }
+  if (shadows) {
+    make(shade_, depth + kShade, "NativeXRenderer screen shadows", {"scene_depth"});
+    make(shade_blur_, depth + kShadeBlur, "NativeXRenderer screen shadows' filter", {"scene_depth", "shades"});
+  }
+  if ((reflections && !reflects()) || (shadows && !shades())) {
+    REXLOG_ERROR("[native_x_renderer] the reflections or the shadows from the view alone could not be set up: off");
+  }
+  if (reflects()) {
     REXLOG_INFO("[native_x_renderer] the main 3D view's floor reflects what the view shows, without ray tracing "
                 "(D-next-40)");
+  }
+  if (shades()) {
+    REXLOG_INFO("[native_x_renderer] shadows where things touch in the main 3D view, without ray tracing (D-next-41)");
   }
   return active();
 }
@@ -304,7 +394,8 @@ ScreenRays::Pass* ScreenRays::CompositePass(TEXTURE_FORMAT format, Blend how) {
   Pass& pass = it->second;
   if (!added) return pass.srb ? &pass : nullptr;
   auto vs = CreateShader(device_, SHADER_TYPE_VERTEX, kCompositeVS, "NativeXRenderer screen rays VS");
-  auto ps = CreateShader(device_, SHADER_TYPE_PIXEL, kCompositePS, "NativeXRenderer screen rays PS");
+  auto ps = CreateShader(device_, SHADER_TYPE_PIXEL, how == Blend::kMultiply ? kDarkenPS : kCompositePS,
+                         "NativeXRenderer screen rays PS");
   if (!vs || !ps) return nullptr;
   GraphicsPipelineStateCreateInfo info;
   info.PSODesc.Name = "NativeXRenderer screen rays applied";
@@ -318,8 +409,8 @@ ScreenRays::Pass* ScreenRays::CompositePass(TEXTURE_FORMAT format, Blend how) {
     // A screen blend for the light, as the ray traced one's.
     RenderTargetBlendDesc& blend = info.GraphicsPipeline.BlendDesc.RenderTargets[0];
     blend.BlendEnable = True;
-    blend.SrcBlend = BLEND_FACTOR_INV_DEST_COLOR;
-    blend.DestBlend = BLEND_FACTOR_ONE;
+    blend.SrcBlend = how == Blend::kAdd ? BLEND_FACTOR_INV_DEST_COLOR : BLEND_FACTOR_ZERO;
+    blend.DestBlend = how == Blend::kAdd ? BLEND_FACTOR_ONE : BLEND_FACTOR_SRC_COLOR;
     blend.SrcBlendAlpha = BLEND_FACTOR_ZERO;
     blend.DestBlendAlpha = BLEND_FACTOR_ONE;
   }
@@ -370,11 +461,13 @@ bool ScreenRays::ResultTexture(RefCntAutoPtr<ITexture>& texture, const char* nam
 
 void ScreenRays::Draw(IDeviceContext* context, ITextureView* color, ITextureView* color_srv, ITextureView* depth,
                       const AmbientOcclusion::Camera& camera, float z_min, float z_max, const WorldVote::Matrix& world,
-                      float strength, Debug debug) {
+                      float strength, float shadows, Debug debug) {
   if (!color || !color_srv || !depth) return;
   const bool alone = debug == Debug::kAlone;
+  const bool shade = shadows > 0.0f && shades(), reflect = strength > 0.0f && reflects();
   const TEXTURE_FORMAT format = color->GetDesc().Format;
-  Pass* add = CompositePass(format, alone ? Blend::kReplace : Blend::kAdd);
+  Pass* darken = shade ? CompositePass(format, Blend::kMultiply) : nullptr;
+  Pass* add = reflect ? CompositePass(format, alone ? Blend::kReplace : Blend::kAdd) : nullptr;
   const TextureDesc& target = color->GetTexture()->GetDesc();
   Constants constants{};
   constants.ray[0] = camera.tan_half_fov_x;
@@ -390,6 +483,7 @@ void ScreenRays::Draw(IDeviceContext* context, ITextureView* color, ITextureView
   constants.size[1] = target.Height;
   constants.debug = uint32_t(debug);
   constants.strength = strength;
+  constants.shadows = shadows;
   // A pass over the view into `out`; each step with its own constants.
   auto run = [&](Pass& pass, ITexture* out, uint32_t step) {
     constants.step = step;
@@ -401,6 +495,21 @@ void ScreenRays::Draw(IDeviceContext* context, ITextureView* color, ITextureView
   };
   context->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
 
+  // Before what the floor mirrors is added: that light is not the lamps'.
+  if (darken && std::all_of(shades_.begin(), shades_.end(), [&](auto& texture) {
+        return ResultTexture(texture, "NativeXRenderer screen shadows", target.Width, target.Height,
+                             TEX_FORMAT_R16_FLOAT);
+      })) {
+    Set(shade_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+    run(shade_, shades_[0], 0);
+    Set(shade_blur_.srb, SHADER_TYPE_COMPUTE, "scene_depth", depth);
+    for (uint32_t pass = 0; pass < 2; ++pass) {
+      Set(shade_blur_.srb, SHADER_TYPE_COMPUTE, "shades",
+          shades_[pass]->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+      run(shade_blur_, shades_[1 - pass], pass + 1);
+    }
+    Composite(context, *darken, color, shades_[0]);
+  }
   if (add && std::all_of(results_.begin(), results_.end(), [&](auto& texture) {
         return ResultTexture(texture, "NativeXRenderer screen reflections", target.Width, target.Height,
                              TEX_FORMAT_RGBA16_FLOAT);

@@ -8006,7 +8006,18 @@ wood; the ray traced reflections treat both alike too.
 |---|---|---|
 | Neither | 2.99 | 8.30 |
 | `screen_reflections` 1 | 3.21 | 11.05 |
+| `screen_reflections` 1 and `screen_shadows` 0.7 | 3.95 | 13.52 |
 | `reflections` 1 (ray traced) | 6.78 | 13.83 |
 
 **Limits:** what is out of the picture or hidden is not mirrored: from straight above, nothing is. Only floors mirror,
 not clothes or instruments. The cost follows the resolution. Not measured on a card without ray tracing.
+
+## D-next-41 — Shadows where things touch, without ray tracing (2026-12-29, BaGutti)
+
+**Decision:** `screen_shadows` (0, off, by default; 0.7 recommended) darkens what is close behind something as seen from
+the ray traced shadows' two lights (D-next-20): 20 steps of up to 1.6 m over the view's depth, what the view shows taken
+as 0.25 m deep. Before the reflections are added, and never to black. Not drawn while `ray_shadows` are.
+
+**Results:** with D-next-40's; its part of them 0.74 ms at 1920x1080 and 2.47 at 3840x2160.
+
+**Limits:** only what the view shows casts one, and none farther than 35 m.

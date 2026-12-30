@@ -131,7 +131,7 @@ bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
 RayTracing g_ray_tracing;  // D-next-15
 Dust g_dust;               // D-next-25
-ScreenRays g_screen_rays;  // D-next-40
+ScreenRays g_screen_rays;  // D-next-40, D-next-41
 Smoke g_smoke;             // D-next-26
 DepthOfField g_dof;        // D-next-27
 Bloom g_bloom;             // D-next-29
@@ -1376,7 +1376,8 @@ void ExecuteDraw(const Command& c) {
                               g_auto_views);
   const bool air = (g_dust.active() && GetSettings().dust.Get() > 0.0) ||
                    (g_smoke.active() && GetSettings().smoke.Get() > 0.0) ||
-                   (g_screen_rays.active() && GetSettings().screen_reflections.Get() > 0.0);
+                   (g_screen_rays.active() && (GetSettings().screen_reflections.Get() > 0.0 ||
+                                               GetSettings().screen_shadows.Get() > 0.0));
   g_draw->SetWorldVote(air && !g_view_ended ? &g_air_world : nullptr);
   const bool rays = g_ao_rays || g_reflections > 0.0f || g_bounce > 0.0f || g_ray_shadows > 0.0f ||
                     g_ray_tracing.debug();
@@ -2386,18 +2387,21 @@ void ApplySmoke() {
   g_draw->TargetsChanged();
 }
 
-// D-next-40: the floor's reflections from the view alone, where the ray traced ones are not drawn.
+// D-next-40, D-next-41: the floor's reflections and the shadows where things touch from the view alone, each where the
+// ray traced ones are not drawn.
 void ApplyScreenRays() {
-  const float strength =
+  float strength =
       g_reflections > 0.0f ? 0.0f : float(std::clamp(GetSettings().screen_reflections.Get(), 0.0, 2.0));
+  float shadows =
+      g_ray_shadows > 0.0f ? 0.0f : float(std::clamp(GetSettings().screen_shadows.Get(), 0.0, 1.5));
   AirView air;
   // From the color and the depth alone, which a view over two frames has whole at its end (D159).
-  if (strength <= 0.0f || !AirViewReady(air, true)) return;
+  if ((strength <= 0.0f && shadows <= 0.0f) || !AirViewReady(air, true)) return;
   PassScope pass(PassTimer::kScreenRays);
   Record([view = g_scene_color->view, color_srv = g_scene_color->srv, srv = g_scene_depth->srv, air, strength,
-          debug = ScreenRays::Debug(std::clamp(GetSettings().screen_rays_debug.Get(), 0, 2))](
+          shadows, debug = ScreenRays::Debug(std::clamp(GetSettings().screen_rays_debug.Get(), 0, 2))](
              IDeviceContext* context) {
-    g_screen_rays.Draw(context, view, color_srv, srv, air.camera, air.z_min, air.z_max, air.world, strength,
+    g_screen_rays.Draw(context, view, color_srv, srv, air.camera, air.z_min, air.z_max, air.world, strength, shadows,
                        debug);
   });
   g_draw->TargetsChanged();
@@ -3729,13 +3733,15 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         g_pair_views = profile.view_pause_outer_caller != 0;
       }
     }
-    if (GetSettings().screen_reflections.Get() > 0.0) {
+    if (const bool reflections = GetSettings().screen_reflections.Get() > 0.0,
+        shadows = GetSettings().screen_shadows.Get() > 0.0;
+        reflections || shadows) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
       if (!hooks && !profile.upscale_resolve_caller) {
-        REXLOG_WARN("[native_x_renderer] screen reflections: the game marks no views and its profile names "
+        REXLOG_WARN("[native_x_renderer] screen reflections and shadows: the game marks no views and its profile names "
                     "no upscale point (D119): off");
-      } else if (g_screen_rays.Initialize(device->device()) && !hooks && !g_auto_views) {
+      } else if (g_screen_rays.Initialize(device->device(), reflections, shadows) && !hooks && !g_auto_views) {
         g_auto_views = true;
         g_pair_views = profile.view_pause_outer_caller != 0;
       }

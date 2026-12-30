@@ -61,8 +61,8 @@ that line.
   and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-23).
 - The reflections stay sharp near what they mirror (D-next-21).
 - `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-25); it needs no ray tracing.
-- `screen_reflections` (off by default): the floor's reflections, from what the view shows, for graphics cards without ray
-  tracing (D-next-40).
+- `screen_reflections` and `screen_shadows` (off by default): the floor's reflections and the shadows where things
+  touch, from what the view shows, for graphics cards without ray tracing (D-next-40, D-next-41).
 - `smoke` (off by default): smoke rises through the main 3D view's light beams (D-next-26); it needs the ambient
   occlusion.
 - `depth_of_field` (0, the game's own, by default) and `BlurBackground`: the depth of field at the output's resolution,
