@@ -291,9 +291,16 @@ class Settings final : public rex::SettingOwner {
                     "hidden is not reflected. Its strength, 1 a polished floor's, 2 at most. 0: none; if it is above 0 "
                     "at startup it can be turned off and on while the game runs");
   // renderer.cpp
+  REX_SETTING(f64, screen_shadows, 0.0,
+              "Shadows where things touch in the main 3D view (feet, drums, stands on the floor), from the view alone "
+                    "(D-next-2). They reach a meter and a half; what is out of the picture or hidden casts none. Their "
+                    "strength, 1 as computed, 1.5 at most. 0: none; if it is above 0 at startup it can be turned off "
+                    "and on while the game runs");
+  // renderer.cpp
   REX_SETTING(i32, screen_rays_debug, 0,
-              "With native_x_renderer_screen_reflections: 1, the reflections alone in place of the view; 2, on every "
-                    "other two rows only, to compare the view with and without them in one picture. 0: off");
+              "With native_x_renderer_screen_reflections or native_x_renderer_screen_shadows: 1, the reflections alone "
+                    "in place of the view; 2, both on every other two rows only, to compare the view with and without "
+                    "them in one picture. 0: off");
   // renderer.cpp
   REX_SETTING(std::string, ao_resolution, "full",
               "The resolution the ambient occlusion is computed at (read at startup, D184): full (the 3D "
@@ -510,6 +517,7 @@ inline constexpr struct {
     {"native_x_renderer_ao_at_copy", "native_x_renderer.ao_at_copy"},
     {"native_x_renderer_ao_debug", "native_x_renderer.ao_debug"},
     {"native_x_renderer_screen_reflections", "native_x_renderer.screen_reflections"},
+    {"native_x_renderer_screen_shadows", "native_x_renderer.screen_shadows"},
     {"native_x_renderer_screen_rays_debug", "native_x_renderer.screen_rays_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},

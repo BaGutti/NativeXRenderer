@@ -45,7 +45,8 @@ that line.
 - `Profile::fill_screen_edge` (D-next-11), off unless the game asks: at a render scale above 1, the picture's first row and
   column, which a full-screen background does not reach, no longer show the 3D scene behind a menu. The setting
   `native_x_renderer.fill_screen_edge` turns it off.
-- `screen_reflections` (0, off, by default): the main 3D view's floor reflects what the view itself shows (D-next).
+- `screen_reflections` and `screen_shadows` (0, off, by default): the main 3D view's floor reflects what the view itself
+  shows (D-next), and what touches the floor or another surface casts a short shadow on it (D-next-2).
 
 ### Fixed
 

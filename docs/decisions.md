@@ -7403,3 +7403,20 @@ and all alike: what a floor is made of is not known, so at a grazing angle rock 
 world; a game with another unit needs a scale. The cost follows the resolution.
 
 **Revisit if:** a game's world has another axis up or another unit.
+
+## D-next-2 — Shadows where things touch, from the view alone (2026-12-29, BaGutti)
+
+**Decision:** the setting `screen_shadows` (0, off, by default; 1 as computed, 1.5 at most) darkens a surface where
+something the view shows stands close to it: feet, drums and stands on the floor. From each pixel 20 steps of up to 1.6 m
+go towards two lights, over the view's depth, and what the view shows is taken as 0.25 m deep. Then two passes against the
+noise. Applied before D-next's reflections, at the same place and with the same camera, and never to black: the game has
+shadows of its own.
+
+The two lights are fixed in the world, one on either side of a stage and high. They are not the game's lamps, which the
+renderer does not know: the shadows say that a thing touches the floor, not where a lamp is.
+
+**Results:** [TO MEASURE on this branch]
+
+**Limits:** only what the view shows casts one, and none farther than 35 m. The lengths are meters, as D-next's.
+
+**Revisit if:** the renderer comes to know the game's lights.

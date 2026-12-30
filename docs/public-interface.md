@@ -51,7 +51,7 @@ alias of its new name. Each setting's full description is in [`src/settings.h`](
 **Player options: public.** A launcher may show them:
 
 `enabled`, `antialiasing`, `dlss_model`, `resolution_scale`, `scene_scale`, `scaling`, `sharpness`, `ao`,
-`ao_strength`, `ao_resolution`, `ao_denoise`, `ao_denoise_blur`, `ao_noise_moves`, `screen_reflections`, `frame_generation`, `present_mode`,
+`ao_strength`, `ao_resolution`, `ao_denoise`, `ao_denoise_blur`, `ao_noise_moves`, `screen_reflections`, `screen_shadows`, `frame_generation`, `present_mode`,
 `window_present_mode`, `nvidia_present_method`, `fill_screen`, `aspect`, `texture_lod_bias`, `upscaler_lod_bias`,
 `shadow_scale`, `texture_replacements`, `texture_memory_mb`, `texture_reload`, `pipeline_storage`.
 

@@ -121,7 +121,7 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
-ScreenRays g_screen_rays;  // D-next
+ScreenRays g_screen_rays;  // D-next, D-next-2
 ViewVote g_view_vote;
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
@@ -1131,7 +1131,9 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
 }
 
 // D-next: whether they are on now; they can be turned off and on while the game runs.
-bool ScreenRaysOn() { return GetSettings().screen_reflections.Get() > 0.0; }
+bool ScreenRaysOn() {
+  return GetSettings().screen_reflections.Get() > 0.0 || GetSettings().screen_shadows.Get() > 0.0;
+}
 
 void ExecuteDraw(const Command& c) {
   RendererTime time;
@@ -2105,23 +2107,24 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
-// D-next: the floor's reflections, from the view's color and depth alone, which a view over two frames has whole at its
-// end (D159).
+// D-next, D-next-2: the floor's reflections and the shadows where things touch, from the view's color and depth alone,
+// which a view over two frames has whole at its end (D159).
 void ApplyScreenRays() {
   const float strength = float(std::clamp(GetSettings().screen_reflections.Get(), 0.0, 2.0));
+  const float shadows = float(std::clamp(GetSettings().screen_shadows.Get(), 0.0, 1.5));
   const HostTarget* color = g_scene_color;
   const HostTarget* depth = g_scene_depth;
   ViewVote::View view;
-  if (strength <= 0.0f || !color || !depth || !color->view || !color->srv || !depth->srv || color->samples != 1 ||
-      depth->samples != 1 || color->width != depth->width || color->height != depth->height || !g_draw ||
+  if ((strength <= 0.0f && shadows <= 0.0f) || !color || !depth || !color->view || !color->srv || !depth->srv ||
+      color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height || !g_draw ||
       !g_view_vote.Result(view)) {
     return;
   }
   PassScope pass(PassTimer::kScreenRays);
-  Record([target = color->view, color_srv = color->srv, depth_srv = depth->srv, view, strength,
+  Record([target = color->view, color_srv = color->srv, depth_srv = depth->srv, view, strength, shadows,
           debug = ScreenRays::Debug(std::clamp(GetSettings().screen_rays_debug.Get(), 0, 2))](
              IDeviceContext* context) {
-    g_screen_rays.Draw(context, target, color_srv, depth_srv, view, strength, debug);
+    g_screen_rays.Draw(context, target, color_srv, depth_srv, view, strength, shadows, debug);
   });
   g_draw->TargetsChanged();
 }
@@ -3286,14 +3289,17 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
         }
       }
     }
-    // D-next: the floor's reflections, on the view found as the ambient occlusion's.
-    if (GetSettings().screen_reflections.Get() > 0.0) {
+    // D-next, D-next-2: the floor's reflections and the shadows where things touch, on the view found as the ambient
+    // occlusion's.
+    if (const bool reflections = GetSettings().screen_reflections.Get() > 0.0,
+        shadows = GetSettings().screen_shadows.Get() > 0.0;
+        reflections || shadows) {
       std::string views = GetSettings().views.Get();
       bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
       if (!hooks && !profile.upscale_resolve_caller) {
-        REXLOG_WARN("[native_x_renderer] screen reflections: the game marks no views and its profile names no upscale "
-                    "point (D119): off");
-      } else if (g_screen_rays.Initialize(device->device()) && !hooks && !g_auto_views) {
+        REXLOG_WARN("[native_x_renderer] screen reflections and shadows: the game marks no views and its profile names "
+                    "no upscale point (D119): off");
+      } else if (g_screen_rays.Initialize(device->device(), reflections, shadows) && !hooks && !g_auto_views) {
         g_auto_views = true;
         g_pair_views = profile.view_pause_outer_caller != 0;
       }
