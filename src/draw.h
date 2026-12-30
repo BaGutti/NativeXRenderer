@@ -38,6 +38,7 @@
 #include "scale.h"
 #include "state.h"
 #include "textures.h"
+#include "view_vote.h"
 
 namespace rex::gpu {
 class RegisterFile;
@@ -165,6 +166,8 @@ class DrawPath {
     z_max = view_camera_z_[1];
     return true;
   }
+  // D-next: the draws of the main 3D view that write depth give `vote` their cameras; null: none asked for.
+  void SetViewVote(ViewVote* vote) { view_vote_ = vote; }
   // D178: a mip level bias added to the samplers of a draw into a target of the output's size (the main 3D view's,
   // which the renderer only sets while that view is drawn), on top of the reduced targets' own (D49).
   void SetViewLodBias(float bias) { view_lod_bias_ = bias; }
@@ -377,6 +380,7 @@ class DrawPath {
   bool view_camera_wanted_ = false, view_camera_found_ = false;  // D178
   AmbientOcclusion::Camera view_camera_{};
   float view_camera_z_[2] = {0.0f, 1.0f};
+  ViewVote* view_vote_ = nullptr;  // D-next
   // The last vote's winner, the camera's reprojection (D120).
   bool camera_winner_valid_ = false;
   Mat4d camera_winner_{};

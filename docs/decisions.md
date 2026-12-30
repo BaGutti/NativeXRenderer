@@ -7376,3 +7376,30 @@ At 3440x1440 the menu starts inside the picture, where the game's own black bars
 down the whole picture, which is the game's to cover (its `src/widescreen.cpp` does since the same day; 0 and 0 with it). Not looked at: the other games, which keep their edge until their profile asks.
 
 **Revisit if:** a game shows a line at the edge of a picture inside the frame (a split screen, a mirror).
+
+## D-next — The floor's reflections from the view alone (2026-12-29, BaGutti)
+
+**Decision:** the setting `screen_reflections` (0, off, by default; 1 a polished floor's, 2 at most) adds what the floor
+of the main 3D view mirrors, found in the view itself (`src/screen_rays.cpp`): it needs no ray queries of the graphics
+card. It is applied at the view's end, after the ambient occlusion and before the upscaler.
+- **The floor:** a pixel is floor when the normal from the depths beside it is the world's up and what is around it lies
+  in the same plane. A shoulder or a drum has the first but not the second.
+- **The ray:** one for each such pixel, 48 steps over the view's depth, then a search between the last two. A hit counts
+  only where the ray's depth meets the surface's and the surface faces the ray: otherwise what passes behind a leg left
+  bright patches beside it. It fades out towards the picture's edges.
+- **The angle:** a floor seen from above mirrors 0.15 of the strength and more towards a grazing angle, up to 1.3 times.
+  With 0.95 from above, as the first try had, bare rock and carpet looked like wet or polished floors; with this one they
+  hardly mirror, and a polished floor still does where the view is low.
+- **The filter:** three passes, no wider than a slightly rough floor smears what is that far from it.
+- **The camera** (`src/view_vote.h`): the one most of the view's depth-writing draws have, with its matrix from the
+  world's space, whose y axis is up. Not the ambient occlusion's, the first draw's, which can be an object's own or a
+  spotlight's. A view over two frames (D159) counts the draws of both.
+- With 0 at startup nothing is created and no draw is counted.
+
+**Results:** [TO MEASURE on this branch]
+
+**Limits:** what is out of the picture or hidden is not mirrored: from straight above, nothing is. Only floors mirror,
+and all alike: what a floor is made of is not known, so at a grazing angle rock and carpet shine too. The lengths are meters, the unit of GH Warriors of Rock's
+world; a game with another unit needs a scale. The cost follows the resolution.
+
+**Revisit if:** a game's world has another axis up or another unit.

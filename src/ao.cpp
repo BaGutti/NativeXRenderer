@@ -682,6 +682,11 @@ bool AmbientOcclusion::CameraFromMatrix(const std::array<double, 16>& m, Camera&
   camera.near_plane = float(near_plane);
   camera.far_plane = std::isfinite(far_plane) ? float(far_plane) : std::numeric_limits<float>::max();
   camera.reversed = reversed;
+  for (size_t i = 0; i < 4; ++i) {
+    camera.view[i] = float(x[i] * tan_x);
+    camera.view[4 + i] = float(y[i] * tan_y);
+    camera.view[8 + i] = float(w[i]);
+  }
   return true;
 }
 

@@ -1425,6 +1425,8 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
       scene_start_z_[0] = viewport_info.z_min;
       scene_start_z_[1] = viewport_info.z_max;
       view_camera_found_ = false;
+      // A view over two frames (D159) goes on with its first frame's votes.
+      if (view_vote_ && !scene_testing_depth_) view_vote_->Clear();
     }
   }
   // D178: the ambient occlusion's camera, from the first draw of the view that has one.
@@ -1517,6 +1519,21 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
   } else {
     DrawAttribs attribs{primitives.host_draw_vertex_count, DRAW_FLAG_NONE};
     queue.Push([attribs](IDeviceContext* context) { context->Draw(attribs); });
+  }
+
+  // D-next: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
+  if (view_vote_ && !waiting_for_scene_ && output_sized && state.depth_write && !vertex_registers_.empty()) {
+    uint32_t matrix = 0;
+    bool transposed = false;
+    ViewVote::View view;
+    if (CameraVote::FindMatrix(vertex_constants_.data(), vertex_registers_.data(), uint32_t(vertex_registers_.size()),
+                               matrix, transposed) &&
+        AmbientOcclusion::CameraFromMatrix(CameraVote::MatrixAt(vertex_constants_.data(), matrix, transposed),
+                                           view.camera)) {
+      view.z_min = viewport_info.z_min;
+      view.z_max = viewport_info.z_max;
+      view_vote_->Add(view);
+    }
   }
 
   // Object motion (D48): the main view's draws that write depth, matched with the last frame's; those that

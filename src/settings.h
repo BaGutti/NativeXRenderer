@@ -286,6 +286,15 @@ class Settings final : public rex::SettingOwner {
               "The ambient occlusion's multiplier drawn in place of the 3D view, to tune its radius (read at "
                     "startup, D178)");
   // renderer.cpp
+  REX_SETTING(f64, screen_reflections, 0.0,
+              "The main 3D view's floor reflects what the view itself shows (D-next). What is out of the picture or "
+                    "hidden is not reflected. Its strength, 1 a polished floor's, 2 at most. 0: none; if it is above 0 "
+                    "at startup it can be turned off and on while the game runs");
+  // renderer.cpp
+  REX_SETTING(i32, screen_rays_debug, 0,
+              "With native_x_renderer_screen_reflections: 1, the reflections alone in place of the view; 2, on every "
+                    "other two rows only, to compare the view with and without them in one picture. 0: off");
+  // renderer.cpp
   REX_SETTING(std::string, ao_resolution, "full",
               "The resolution the ambient occlusion is computed at (read at startup, D184): full (the 3D "
                       "view's) or half (half its width and height, a quarter of the work, enlarged by depth onto the "
@@ -500,6 +509,8 @@ inline constexpr struct {
     {"native_x_renderer_ao_spare_untested", "native_x_renderer.ao_spare_untested"},
     {"native_x_renderer_ao_at_copy", "native_x_renderer.ao_at_copy"},
     {"native_x_renderer_ao_debug", "native_x_renderer.ao_debug"},
+    {"native_x_renderer_screen_reflections", "native_x_renderer.screen_reflections"},
+    {"native_x_renderer_screen_rays_debug", "native_x_renderer.screen_rays_debug"},
     {"native_x_renderer_ao_resolution", "native_x_renderer.ao_resolution"},
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},
     {"native_x_renderer_ao_denoise_blur", "native_x_renderer.ao_denoise_blur"},

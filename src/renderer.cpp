@@ -31,6 +31,7 @@
 #include "overlay.h"
 #include "queries.h"
 #include "scaling.h"
+#include "screen_rays.h"
 #include "internal.h"
 #include "machine.h"
 #include "state.h"
@@ -120,6 +121,8 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
+ScreenRays g_screen_rays;  // D-next
+ViewVote g_view_vote;
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -452,7 +455,8 @@ class FrameTimer {
 class PassTimer {
  public:
   enum Kind : uint8_t {
-    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion
+    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
+    kScreenRays
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -498,7 +502,7 @@ class PassTimer {
     if (it != keys_.end()) return it->second;
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
-                                         "ambient occlusion"};
+                                         "ambient occlusion", "screen rays"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1126,6 +1130,9 @@ bool AmbientOcclusionCamera(AmbientOcclusion::Camera& camera, float& z_min, floa
   return AmbientOcclusion::CameraFromMatrix(m, camera);
 }
 
+// D-next: whether they are on now; they can be turned off and on while the game runs.
+bool ScreenRaysOn() { return GetSettings().screen_reflections.Get() > 0.0; }
+
 void ExecuteDraw(const Command& c) {
   RendererTime time;
   if (!g_draw) {
@@ -1178,7 +1185,8 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetAspectBox(g_aspect_box);
   // The main view's draws: their targets kept for the upscaler, and jittered (a view found from the draws only after a
   // frame whose view reached the upscale point, D119). D174's spatial filter keeps the targets, without jitter.
-  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_view_lod_bias != 0.0f);
+  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_screen_rays.active() ||
+                                g_view_lod_bias != 0.0f);
   // D159's log: a draw of a second frame while its view is awaited.
   const bool awaiting_pair_view = g_pair_views && g_pair_continues && !g_scene_view && !g_auto_view_done;
   bool jitter = scene && g_temporal && (!g_auto_views || g_auto_upscaled_last_frame);
@@ -1195,9 +1203,11 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetObjectMotion(g_object_motion);
   // D174 and the ambient occlusion (D178): the view found from the draws needs their vertex constants, which the vote
   // keeps (it offers nothing without jitter).
-  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_view_lod_bias != 0.0f) && g_auto_views));
+  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_screen_rays.active() || g_view_lod_bias != 0.0f) &&
+                                          g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
   g_draw->SetViewCameraWanted(g_ao && g_auto_views);
+  g_draw->SetViewVote(g_screen_rays.active() && !g_view_ended && ScreenRaysOn() ? &g_view_vote : nullptr);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
     copies[i] = {c.copies[i].address, c.data.data() + c.copies[i].offset, c.copies[i].size};
@@ -2095,6 +2105,27 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
+// D-next: the floor's reflections, from the view's color and depth alone, which a view over two frames has whole at its
+// end (D159).
+void ApplyScreenRays() {
+  const float strength = float(std::clamp(GetSettings().screen_reflections.Get(), 0.0, 2.0));
+  const HostTarget* color = g_scene_color;
+  const HostTarget* depth = g_scene_depth;
+  ViewVote::View view;
+  if (strength <= 0.0f || !color || !depth || !color->view || !color->srv || !depth->srv || color->samples != 1 ||
+      depth->samples != 1 || color->width != depth->width || color->height != depth->height || !g_draw ||
+      !g_view_vote.Result(view)) {
+    return;
+  }
+  PassScope pass(PassTimer::kScreenRays);
+  Record([target = color->view, color_srv = color->srv, depth_srv = depth->srv, view, strength,
+          debug = ScreenRays::Debug(std::clamp(GetSettings().screen_rays_debug.Get(), 0, 2))](
+             IDeviceContext* context) {
+    g_screen_rays.Draw(context, target, color_srv, depth_srv, view, strength, debug);
+  });
+  g_draw->TargetsChanged();
+}
+
 // The main 3D view's end: DLSS or FSR 3.1 on its color and depth, before the game's post-processing reads them.
 void UpscaleScene() {
   if (!g_scene_view) return;
@@ -2114,6 +2145,8 @@ void UpscaleScene() {
   }
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
+  if (g_screen_rays.active()) ApplyScreenRays();
+  g_view_vote.Clear();
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
   g_ao_copies_in_view = 0;
@@ -3251,6 +3284,18 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
           g_auto_views = true;
           g_pair_views = profile.view_pause_outer_caller != 0;
         }
+      }
+    }
+    // D-next: the floor's reflections, on the view found as the ambient occlusion's.
+    if (GetSettings().screen_reflections.Get() > 0.0) {
+      std::string views = GetSettings().views.Get();
+      bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
+      if (!hooks && !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] screen reflections: the game marks no views and its profile names no upscale "
+                    "point (D119): off");
+      } else if (g_screen_rays.Initialize(device->device()) && !hooks && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
       }
     }
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.
