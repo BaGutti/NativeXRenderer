@@ -7993,6 +7993,9 @@ view itself (`screen_rays.cpp`), for graphics cards without ray queries. Not dra
   plane. It sends one ray, 48 steps over the view's depth, then a search between the last two.
 - A hit counts only where the ray's depth meets the surface's and the surface faces the ray: otherwise what passes
   behind a leg or a boot left bright patches beside it.
+- A floor seen from above mirrors 0.15 of the strength and more towards a grazing angle, up to 1.3 times.
+  With 0.95 from above, as the first try had, bare rock and carpet looked like wet or polished floors; with this one they
+  hardly mirror, and a polished floor still does where the view is low.
 - The roughness and the filter are D-next-21's. It fades out towards the picture's edges.
 - It needs only the view's color and depth, so it is drawn at the end of a view over two frames too (D159), where the
   ray traced reflections are not.

@@ -166,7 +166,8 @@ void main() {
                        ? March(here + up * (depth * 0.001 + 0.004), mirrored, fract(noise * 5.37), far) : vec3(0.0);
       // How many pixels the rough floor smears what it mirrors over, as the ray traced ones.
       spread = 2.0 * kRoughness * far / (depth + far) * float(size.y) / (2.0 * ray.y);
-      float fresnel = mix(0.95, 1.3, pow(1.0 - clamp(dot(-view, up), 0.0, 1.0), 5.0));
+      // Little from above, much at a grazing angle: rock and carpet, which look the same here, do not shine as wet.
+      float fresnel = mix(0.15, 1.3, pow(1.0 - clamp(dot(-view, up), 0.0, 1.0), 3.0));
       result = vec4(min(color, vec3(8.0)) * (fresnel * amount * strength), depth);
     }
   }
