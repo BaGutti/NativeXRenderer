@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -376,14 +377,75 @@ void main() {
     visibility += projected_normal_vec_length * (iarc0 + iarc1);
   }
   visibility /= float(SLICE_COUNT);
-#if RAY_COUNT
-  // The slices keep what the scene lacks: cut-out triangles, draws left out.
-  visibility = min(visibility, ray_visibility);
-#endif
   visibility = pow(visibility, params0.z);
   visibility = max(0.03, visibility);
   visibility = clamp(visibility / XE_GTAO_OCCLUSION_TERM_SCALE, 0.0, 1.0);
+#if RAY_COUNT
+  imageStore(out_term, pix, vec4(visibility, packed_edges, ray_visibility, 0.0));  // joined by kCleanRays
+#else
   imageStore(out_term, pix, vec4(visibility, packed_edges, 0.0, 0.0));
+#endif
+}
+)";
+
+// D-next-42: between passes 2 and 3 with rays: their visibility cleaned by itself before it is joined with the slices',
+// a few rays a pixel being too noisy to compare. An a-trous filter (5x5 pixels STEP apart, a pass for each STEP) over
+// the pixels near the plane of the surface at the middle one. The LAST also takes the darker of it and of the slices,
+// which keep the fine creases and what the scene lacks: cut-out triangles, draws left out.
+constexpr const char* kCleanRays = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 1) uniform sampler2D src_rays;  // z the rays' visibility
+layout(set = 0, binding = 2) uniform sampler2D src_view_depth;
+layout(set = 0, binding = 3, rgba8) uniform writeonly image2D out_rays;
+#if LAST
+layout(set = 0, binding = 4) uniform sampler2D src_term;  // x the slices' term, y the packed edges
+#endif
+
+vec3 Position(ivec2 p) {
+  float z = texelFetch(src_view_depth, p, 0).x;
+  return vec3((ndc_to_view.xy * (vec2(p) + 0.5) * viewport.zw + ndc_to_view.zw) * z, z);
+}
+
+// Along one axis, towards the neighbor whose depth is closer.
+vec3 Slope(vec3 center, vec3 before, vec3 after) {
+  return abs(after.z - center.z) < abs(before.z - center.z) ? after - center : center - before;
+}
+
+void main() {
+  ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 last = ivec2(viewport.xy) - 1;
+  if (pix.x > last.x || pix.y > last.y) return;
+  vec3 center = Position(pix);
+  float rays = texelFetch(src_rays, pix, 0).z;
+  if (center.z < params1.w) {
+    vec3 across = Slope(center, Position(max(pix - ivec2(1, 0), ivec2(0))), Position(min(pix + ivec2(1, 0), last)));
+    vec3 down = Slope(center, Position(max(pix - ivec2(0, 1), ivec2(0))), Position(min(pix + ivec2(0, 1), last)));
+    vec3 normal = cross(across, down);
+    float size = dot(normal, normal);
+    normal = size > 0.0 ? normal / sqrt(size) : vec3(0.0, 0.0, 1.0);
+    float reach = params0.x * 0.05 + center.z * 0.002;  // how far from the plane still counts
+    const float kernel[3] = float[3](0.375, 0.25, 0.0625);
+    float sum = 0.0, weights = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+      for (int x = -2; x <= 2; ++x) {
+        ivec2 p = pix + ivec2(x, y) * STEP;
+        if (any(lessThan(p, ivec2(0))) || any(greaterThan(p, last))) continue;
+        float off = dot(normal, Position(p) - center) / reach;
+        float weight = kernel[abs(x)] * kernel[abs(y)] * exp(-off * off);
+        sum += texelFetch(src_rays, p, 0).z * weight;
+        weights += weight;
+      }
+    }
+    if (weights > 0.0) rays = sum / weights;
+  }
+#if LAST
+  // As the slices' term is stored.
+  float term = clamp(max(0.03, pow(rays, params0.z)) / XE_GTAO_OCCLUSION_TERM_SCALE, 0.0, 1.0);
+  vec2 slices = texelFetch(src_term, pix, 0).xy;
+  imageStore(out_rays, pix, vec4(min(slices.x, term), slices.y, 0.0, 0.0));
+#else
+  imageStore(out_rays, pix, vec4(0.0, 0.0, rays, 0.0));
+#endif
 }
 )";
 
@@ -828,7 +890,18 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
         !create(rays_fewest_, "NativeXRenderer ambient occlusion fewest rays", settings_.rays / 4)) {
       rays_fewest_ = {};
     }
-    if (!create(rays_, "NativeXRenderer ambient occlusion rays", settings_.rays)) {
+    bool cleaned = true;
+    for (size_t i = 0; i < clean_rays_.size(); ++i) {
+      const bool last = i + 1 == clean_rays_.size();
+      const std::string source =
+          std::format("{}#define STEP {}\n#define LAST {}\n{}", kCommon, 1 << i, last ? 1 : 0, kCleanRays);
+      cleaned = cleaned &&
+                (last ? CreateComputePass(clean_rays_[i], "NativeXRenderer ambient occlusion clean rays (last)", source,
+                                          {"src_rays", "src_view_depth", "src_term"}, {"out_rays"})
+                      : CreateComputePass(clean_rays_[i], "NativeXRenderer ambient occlusion clean rays", source,
+                                          {"src_rays", "src_view_depth"}, {"out_rays"}));
+    }
+    if (!cleaned || !create(rays_, "NativeXRenderer ambient occlusion rays", settings_.rays)) {
       REXLOG_ERROR("[native_x_renderer] ambient occlusion: no rays (D-next-16): from the depth");
       rays_ = {};
     } else {
@@ -892,6 +965,10 @@ std::shared_ptr<const AmbientOcclusion::Targets> AmbientOcclusion::TargetsFor(ui
                    TEX_FORMAT_R32_FLOAT, 1);
   if (ok && settings_.denoise_passes > 2) {
     ok = create(targets->blur2, "NativeXRenderer ambient occlusion blur 2", TEX_FORMAT_RGBA8_UNORM, 1);
+  }
+  if (ok && settings_.rays > 0) {
+    ok = create(targets->clean, "NativeXRenderer ambient occlusion clean rays", TEX_FORMAT_RGBA8_UNORM, 1) &&
+         create(targets->clean2, "NativeXRenderer ambient occlusion clean rays 2", TEX_FORMAT_RGBA8_UNORM, 1);
   }
   for (int level = 0; ok && level < kDepthLevels; ++level) {
     TextureViewDesc view;
@@ -1038,6 +1115,22 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",
               targets.term->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
   Dispatch(context, occlusion, (width + 7) / 8, (height + 7) / 8);
+
+  if (traced) {
+    // D-next-42: alternating between the two, the last into `clean`, which is the term from here on.
+    ITextureView* rays = term;
+    for (size_t i = 0; i < clean_rays_.size(); ++i) {
+      Pass& clean = clean_rays_[i];
+      ITexture* out = (clean_rays_.size() - i) % 2 == 1 ? targets.clean.RawPtr() : targets.clean2.RawPtr();
+      SetVariable(clean.srb, SHADER_TYPE_COMPUTE, "src_rays", rays);
+      SetVariable(clean.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
+      if (i + 1 == clean_rays_.size()) SetVariable(clean.srb, SHADER_TYPE_COMPUTE, "src_term", term);
+      SetVariable(clean.srb, SHADER_TYPE_COMPUTE, "out_rays", out->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
+      Dispatch(context, clean, (width + 7) / 8, (height + 7) / 8);
+      rays = out->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    }
+    term = rays;
+  }
 
   // The denoise's passes before the last: without a temporal upscaler to accumulate the noise away, one (XeGTAO's
   // "medium"); with one, none; Settings::denoise_passes chooses (D187), alternating between blur and blur2. Each pass

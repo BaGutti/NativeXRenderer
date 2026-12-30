@@ -115,7 +115,10 @@ class AmbientOcclusion {
     uint32_t work_width = 0, work_height = 0;  // the textures' below: the view's, or half of it (Settings::half)
     Diligent::RefCntAutoPtr<Diligent::ITexture> depth;  // view-space depth, R32F, 5 levels
     std::array<Diligent::RefCntAutoPtr<Diligent::ITextureView>, 5> depth_levels;  // unordered access, one level each
-    Diligent::RefCntAutoPtr<Diligent::ITexture> term;    // RGBA8: x the occlusion term, y the packed edges
+    // RGBA8: x the occlusion term, y the packed edges, z the rays' visibility.
+    Diligent::RefCntAutoPtr<Diligent::ITexture> term;
+    // D-next-42, RGBA8, with rays: their visibility while it is cleaned (z), then in `clean` the term with it.
+    Diligent::RefCntAutoPtr<Diligent::ITexture> clean, clean2;
     Diligent::RefCntAutoPtr<Diligent::ITexture> blur;    // RGBA8: the first denoise pass's (two passes)
     Diligent::RefCntAutoPtr<Diligent::ITexture> blur2;   // RGBA8: with three or more passes, alternating with blur
     Diligent::RefCntAutoPtr<Diligent::ITexture> result;  // RGBA8: x the multiplier
@@ -167,6 +170,7 @@ class AmbientOcclusion {
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
   Pass rays_fewer_, rays_fewest_;  // half of them (D-next-30), a quarter (D-next-36)
   Pass rays_;  // D-next-16, null when not asked for
+  std::array<Pass, 3> clean_rays_;  // D-next-42: pixels 1, 2 and 4 apart
   Pass prefilter_, main_, denoise_, denoise_final_, surfaces_;
   std::map<Diligent::TEXTURE_FORMAT, Pass> composite_;  // by the color's format; only the record stage uses it
   std::shared_ptr<const Targets> targets_;
