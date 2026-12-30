@@ -46,6 +46,7 @@ struct Command {
     kFrameEnd,
     kBeginView,
     kEndViewGeometry,
+    kSpreadBloom,  // D-next
     kAspectBox,
     kReadBack,  // D171: a resolved texture the game locked, copied back into guest memory
   };

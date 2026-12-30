@@ -282,6 +282,11 @@ class Settings final : public rex::SettingOwner {
                     "depth changed since (read at startup, D-next-2). False: applied at the view's end with D188's "
                     "share");
   // renderer.cpp
+  REX_SETTING(f64, bloom, 0.0,
+              "The game's bloom spread further and smoother, as light through a lens (D-next), for a game whose hook "
+                    "says when it is ready. The far glow's strength, 1 as measured, 2 at most. 0: the game's own; if it "
+                    "is above 0 at startup it can be turned off and on while the game runs");
+  // renderer.cpp
   REX_SETTING(bool, ao_debug, false,
               "The ambient occlusion's multiplier drawn in place of the 3D view, to tune its radius (read at "
                     "startup, D178)");
@@ -504,6 +509,7 @@ inline constexpr struct {
     {"native_x_renderer_ao_denoise", "native_x_renderer.ao_denoise"},
     {"native_x_renderer_ao_denoise_blur", "native_x_renderer.ao_denoise_blur"},
     {"native_x_renderer_ao_noise_moves", "native_x_renderer.ao_noise_moves"},
+    {"native_x_renderer_bloom", "native_x_renderer.bloom"},
     {"native_x_renderer_texture_lod_bias", "native_x_renderer.texture_lod_bias"},
     {"native_x_renderer_upscaler_lod_bias", "native_x_renderer.upscaler_lod_bias"},
     {"native_x_renderer_shadow_scale", "native_x_renderer.shadow_scale"},

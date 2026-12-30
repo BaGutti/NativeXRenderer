@@ -412,6 +412,7 @@ void ResolvedTextures::ApplyInvalidations() {
 void ResolvedTextures::Touch(ResolvedTexture* texture, uint32_t guest_bytes) {
   ApplyInvalidations();  // what happened before this resolve
   texture->last_resolve = ++counter_;
+  texture->instead_ = nullptr;
   ++generation_;
   texture->last_used = frame_;
   texture->last_resolve_frame = frame_;

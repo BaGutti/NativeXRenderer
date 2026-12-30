@@ -38,6 +38,9 @@ void SetGameAspectBox(bool on);
 // See native_x_renderer::BeginView and native_x_renderer::EndViewGeometry.
 void BeginView(const float* scene_view_projection);
 void EndViewGeometry();
+// See native_x_renderer::BloomReady and native_x_renderer::SpreadBloom.
+bool BloomReady();
+void SpreadBloom();
 // See native_x_renderer::ResetTemporalHistory: safe from any thread, useful only when asked for on the game's D3D
 // thread between the last frame's present and the cut frame's draws.
 void ResetTemporalHistory();

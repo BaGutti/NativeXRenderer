@@ -324,6 +324,10 @@ bool Renders();
 // renderer starts.
 double AspectFactor();
 
+// Whether the bloom's setting (native_x_renderer.bloom, D-next) can be turned off and on now: it was above 0 when
+// the renderer started.
+bool BloomReady();
+
 // Whether the draws from now on are a 2D layer laid out for the game's aspect ratio (a HUD, menus, a video
 // behind them). While NativeXRenderer fills an output of another aspect ratio (AspectFactor() != 1, D43), those
 // draws go into a box of the game's aspect ratio in the middle of their render target instead of being
@@ -340,6 +344,11 @@ void BeginView(const float* scene_view_projection);
 // The view's 3D drawing is done and its post-processing starts. For the main 3D view, DLAA runs here on its
 // color and depth, and the game's post-processing then reads the antialiased image.
 void EndViewGeometry();
+
+// The game's bloom is ready, from its hook on the thread that draws, right after the bloom's last resolve: that picture
+// is the one the game's composite adds to the scene, which gets it spread further and smoother in its place
+// (native_x_renderer.bloom, D-next). Nothing with the setting at 0.
+void SpreadBloom();
 
 // The camera cut to another shot: the next application of DLSS or FSR 3.1 (and frame generation's next frame) starts
 // its history again, with no motion, as after a frame without the view (D158). DLSS and FSR keep the last frames'

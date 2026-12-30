@@ -24,6 +24,7 @@
 #include "framegen.h"
 #include "overlay_motion.h"
 #include "blit.h"
+#include "bloom.h"
 #include "commands.h"
 #include "device.h"
 #include "draw.h"
@@ -120,6 +121,8 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
+Bloom g_bloom;                               // D-next
+ResolvedTexture* g_last_resolved = nullptr;  // what the last resolve wrote, in this frame
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -452,7 +455,8 @@ class FrameTimer {
 class PassTimer {
  public:
   enum Kind : uint8_t {
-    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion
+    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
+    kBloom
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -498,7 +502,7 @@ class PassTimer {
     if (it != keys_.end()) return it->second;
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
-                                         "ambient occlusion"};
+                                         "ambient occlusion", "bloom"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1834,6 +1838,7 @@ void ExecuteResolve(const Command& c) {
   }
   if (g_draw) g_draw->TargetsChanged();
   g_resolved.Touch(target, ResolveGuestBytes(c.fetch[0], c.fetch[5], format, width, height, slices, cube, volume));
+  g_last_resolved = target;
   ++g_stats.resolves;
 }
 
@@ -2200,6 +2205,21 @@ void UpscaleScene() {
   }
   PromoteReduced(upscaled ? g_scene_color : nullptr);
   g_scene_color = g_scene_depth = nullptr;
+}
+
+// D-next: the game's finished bloom, its last resolve, spread; the composite then samples the result.
+void ExecuteSpreadBloom() {
+  const float strength = float(std::clamp(GetSettings().bloom.Get(), 0.0, 2.0));
+  ResolvedTexture* bloom = std::exchange(g_last_resolved, nullptr);
+  // A reduced copy of the screen, as a bloom is: not the scene itself, should a game's hook come at another moment.
+  if (!bloom || !bloom->srv || bloom->cube || bloom->volume || bloom->slices != 1 || strength <= 0.0f ||
+      bloom->guest_width > 640 || !g_bloom.Prepare(bloom->width, bloom->height)) {
+    return;
+  }
+  PassScope pass(PassTimer::kBloom);
+  Record([view = bloom->srv, strength](IDeviceContext* context) { g_bloom.Draw(context, view, strength); });
+  g_resolved.ShowInstead(bloom, g_bloom.Result(bloom->width, bloom->height));
+  if (g_draw) g_draw->TargetsChanged();
 }
 
 void ExecuteEndViewGeometry() {
@@ -3287,6 +3307,7 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
                     "V-Sync (D123)");
       }
     }
+    if (GetSettings().bloom.Get() > 0.0) g_bloom.Initialize(device->device());
     Antialiasing::Mode mode = Antialiasing::ParseMode(name);
     if (mode != Antialiasing::Mode::kOff && !profile.scene_resolve_caller) {
       REXLOG_INFO("[native_x_renderer] antialiasing: off, the game's profile names no scene resolve");
@@ -3544,6 +3565,8 @@ void OnFrameEnd(uint32_t frame) {
 
 double AspectFactor() { return g_aspect_factor; }
 
+bool BloomReady() { return g_bloom.active(); }
+
 void SetGameAspectBox(bool on) {
   HookCommand h;
   h.type = Command::Type::kAspectBox;
@@ -3562,6 +3585,13 @@ void BeginView(const float* scene_view_projection) {
 void EndViewGeometry() {
   HookCommand h;
   h.type = Command::Type::kEndViewGeometry;
+  AddHookCommand(h);
+}
+
+void SpreadBloom() {
+  if (!g_bloom.active() || GetSettings().bloom.Get() <= 0.0) return;
+  HookCommand h;
+  h.type = Command::Type::kSpreadBloom;
   AddHookCommand(h);
 }
 
@@ -3716,6 +3746,7 @@ void ExecuteFrameEnd(const Command& c) {
       }
     }
     uint64_t keep_bytes = uint64_t(std::max(0, GetSettings().resolved_memory_mb.Get())) << 20;
+    g_last_resolved = nullptr;
     Freed targets = g_targets.EndFrame(unused_frames), resolved = g_resolved.EndFrame(unused_frames, keep_bytes);
     if (targets.count || resolved.count) {
       if (g_draw) g_draw->TargetsChanged();
@@ -4064,6 +4095,9 @@ void Execute(Command& c) {
       break;
     case Command::Type::kEndViewGeometry:
       ExecuteEndViewGeometry();
+      break;
+    case Command::Type::kSpreadBloom:
+      ExecuteSpreadBloom();
       break;
     case Command::Type::kAspectBox:
       ExecuteAspectBox(c);

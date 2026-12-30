@@ -122,6 +122,8 @@ bool Renders() { return g_renderer; }
 
 double AspectFactor() { return g_renderer ? renderer::AspectFactor() : 1.0; }
 
+bool BloomReady() { return g_renderer && renderer::BloomReady(); }
+
 void SetGameAspectBox(bool on) {
   if (g_renderer) renderer::SetGameAspectBox(on);
 }
@@ -132,6 +134,10 @@ void BeginView(const float* scene_view_projection) {
 
 void EndViewGeometry() {
   if (g_renderer) renderer::EndViewGeometry();
+}
+
+void SpreadBloom() {
+  if (g_renderer) renderer::SpreadBloom();
 }
 
 void ResetTemporalHistory() {

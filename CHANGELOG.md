@@ -45,6 +45,8 @@ that line.
 - `Profile::fill_screen_edge` (D-next-11), off unless the game asks: at a render scale above 1, the picture's first row and
   column, which a full-screen background does not reach, no longer show the 3D scene behind a menu. The setting
   `native_x_renderer.fill_screen_edge` turns it off.
+- `bloom` (0, the game's own, by default) with `SpreadBloom` and `BloomReady`: part of the game's bloom spread farther
+  and smoother, as through a lens (D-next), for a game whose hook says when its bloom is ready.
 
 ### Fixed
 

@@ -7376,3 +7376,33 @@ At 3440x1440 the menu starts inside the picture, where the game's own black bars
 down the whole picture, which is the game's to cover (its `src/widescreen.cpp` does since the same day; 0 and 0 with it). Not looked at: the other games, which keep their edge until their profile asks.
 
 **Revisit if:** a game shows a line at the edge of a picture inside the frame (a split screen, a mirror).
+
+## D-next — The game's bloom spread as through a lens (2026-12-29, BaGutti)
+
+**Context:** a game of the console blurs its bloom at a small fixed size with a few taps, sizes D127 keeps. GH Warriors
+of Rock does it at 160x90 and 320x180, and its composite enlarges the result with a bilinear filter: short halos, with
+steps.
+
+**Decision:** the setting `bloom` (0, the game's own, by default; 1 as measured, 2 at most) gives the game's composite
+another picture in place of the bloom it adds to the scene. The game's hook calls `SpreadBloom` right after the bloom's
+passes: the last resolve then is that picture.
+- It goes through five sizes, each half the one before, and back up, in linear light: a lamp glows far, a dim wall does
+  not. The result is three times as large (960x540 for 320x180), enlarged with a cubic filter and dithered.
+- The light is moved, not added: the far glow takes the place of 0.45 of the near one.
+- What the game takes for bright, its colors and its strength stay the game's.
+- `ResolvedTextures::ShowInstead`: what samples a resolved texture gets another view, until its next resolve.
+- With 0 at startup nothing is created and the hook's call returns at once.
+
+**Alternatives:** the far glow added to the game's (brighter as a whole, with a veil over what is dark); the game's own
+passes at a larger size (the same few taps, so a halo shorter still).
+
+**Results** (GH Warriors of Rock on Linux, RX 9070 XT, together with the Linux port; a song frozen by the game's debug menu):
+- 0 against the hook's call left out, 1920x1080: a scene of CBGB with nothing moving, 0 of 2,073,600 pixels differ, twice.
+  Scenes with smoke or fire, which move in the pause, differ about as much as they do from themselves.
+- 1: the picture's mean brightness moves by -1.3 to +1.7 of 255 in five scenes of Festival; the halos are wider and softer.
+- The whole frame's GPU time, off and on in turns of 40 s, twice: 1.88 and 1.90 ms at 1920x1080, 4.31 and 4.34 at
+  3840x2160. The pass is under the 0.05 ms from which `gpu_passes` names one.
+
+**Limits:** seen on that one graphics card and in one game. It needs the game's hook. A bloom wider than 640 guest pixels is left as it is.
+
+**Revisit if:** a game's bloom has its last resolve somewhere else, or keeps more than one picture.
