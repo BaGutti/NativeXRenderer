@@ -83,6 +83,9 @@ that line.
   through them, below high only while frames come late for a while (D-next-36).
 - `hd_textures` (off by default): the game's textures from a pack of larger ones in BC7, read as they are first drawn
   and kept within `hd_textures_memory` (D-next-28).
+- `cartoon` (0, off, by default) draws the characters listed in the file `cartoon_textures` as a cartoon (D-next-43): the light
+  on them in a few steps, a black outline, thin or thick, or both, as the file says for each. `cartoon_step`,
+  `cartoon_top` and `cartoon_soft` set the steps.
 
 ### Fixed
 

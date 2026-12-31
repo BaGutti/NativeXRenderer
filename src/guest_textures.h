@@ -68,6 +68,10 @@ class GuestTextures final : public rex::gpu::TextureCache {
   Diligent::ITextureView* GetView(uint32_t fetch_constant, rex::xenos::FetchOpDimension dimension,
                                   bool is_signed, bool& other_dimension, bool& image_mips);
 
+  // The hash of the base level's guest bytes of the texture at a fetch constant, the one that names a replacement
+  // image (D176); 0 without a texture. Whatever image is drawn in its place, it is the game's own.
+  uint64_t BaseHash(uint32_t fetch_constant) const;
+
   // Once per frame: `frame` is the frame starting, `completed_frame` the last one the GPU finished (the
   // SDK's LRU destroys textures only after their last use completed).
   void BeginFrame(uint64_t frame, uint64_t completed_frame);

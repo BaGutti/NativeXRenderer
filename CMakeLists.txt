@@ -146,6 +146,7 @@ add_library(native_x_renderer STATIC
     src/ray_tracing.cpp
     src/dof.cpp
     src/dust.cpp
+    src/outline.cpp
     src/scaling.cpp
     src/upscaler.cpp
     src/framegen.cpp

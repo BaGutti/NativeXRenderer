@@ -74,4 +74,19 @@ std::vector<uint32_t> SpecializeUniformWords(const uint32_t* words, size_t word_
                                              const std::vector<std::pair<uint32_t, uint32_t>>& byte_ranges,
                                              const std::vector<uint32_t>& indices, const uint32_t* values);
 
+// How a character is drawn as a cartoon (D-next-43).
+struct Cartoon {
+  bool paint = false;         // a flat color instead, to see which draws are chosen
+  bool gamma_albedo = false;  // the texture holds gamma values the shader makes linear
+  float band = 1.0f;          // the height of a step of light, in stops
+  float top = 1.0f;           // the light of the brightest step
+  float soft = 0.3f;          // how wide the edge between two steps is, over the height of a step; 0: a pixel
+  float place = 0.25f;        // where in its step the step's light is, over 0: near 0 its darkest, 0.5 the middle
+};
+// The fragment shader of a translated guest pixel shader with the light in its color at location 0 put in a few steps:
+// that color over the texture's own (the image variable named `image`, as last sampled) is the light; its brightness goes
+// to the nearest step, and the color keeps its hue. Returns an empty vector for a module this cannot patch.
+std::vector<uint32_t> CartoonColor(const uint32_t* words, size_t word_count, const std::string& image,
+                                   const Cartoon& cartoon);
+
 }  // namespace native_x_renderer::spirv

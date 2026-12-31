@@ -7981,3 +7981,47 @@ before.
 - The same noise every frame: worse, the upscaler has nothing to average.
 
 **Limits:** what the rays alone find is softer than before. Seen on an RX 9070 XT on Linux only.
+
+## D-next-43 — Characters drawn as a cartoon: steps of light and an outline (2026-12-31, BaGutti)
+
+**Context:** a character whose own textures are flat, as a drawing's, still gets the game's smooth light and looks like a
+plastic figure. The game's shaders are not known by name, and the light is not apart from the color in them.
+
+**Decision:** the setting `cartoon` (0, off, by default) and a list, `cartoon_textures`: one texture per line, by the hash
+that `texture_log` gives (D176), with a mark for each character.
+
+```
+0123456789ABCDEF body  cartoon=1 outline=2
+FEDCBA9876543210 dress cartoon=0 outline=1
+```
+
+- **A draw is chosen** by its own textures' hashes, not by its shader, which other characters share.
+- **`cartoon=1`, the steps:** a variant of the draw's pixel shader (as D146's). The color it writes over its texture's own is
+  the light; its brightness goes to the nearest step, and the color keeps its hue (`spirv::CartoonColor`).
+  `cartoon_step` is a step's height in stops, `cartoon_top` the brightest, `cartoon_soft` how wide the edge between two is.
+- **`outline=1` (thin) or `2` (thick):** each of the character's draws is drawn again right after itself, its depth alone where
+  it equals the depth target's, into a texture of the view's size. At the view's end, after the ambient occlusion and
+  before the upscaler, a pass darkens the character's own pixels that lie next to something farther away: its silhouette,
+  and an arm in front of its body (`src/outline.cpp`). The width is a length in the world, held between two widths in pixels.
+- What stands in front of the character, a guitar for one, has another depth and gets no line.
+- With `cartoon` at 0 at startup nothing is created and no draw is looked up. The outline needs it on at startup.
+
+**Alternatives:** a larger copy of the character drawn behind it in black (new geometry for each draw, and no line where
+one part of it is in front of another); edges of the whole picture's depth (lines on the stage too).
+
+**Results:** GH Warriors of Rock on Linux with a Radeon RX 9070 XT, the scene frozen, 1440p. A character without a mark
+beside three with one: no step and no line; a few of its pixels change by up to 8 of 255. One with `cartoon=0` and its
+outline forced off: not one pixel differs. With hard edges between the steps (`cartoon_soft` 0) an arm in strong side light
+showed teeth, as the light's small changes went from one step to the other; at 0.3 they are nearly gone.
+
+The cost, the card alone, the scene frozen, rendered at 2560x1440, four characters marked, each case measured twice: 2.23 ms a frame with it off, 2.23 with the steps, 2.61 with the outlines, 2.62 with both. So the steps cost
+nothing that shows, and the outlines about 0.4 ms, 0.27 of them the pass at the view's end.
+
+**Limits:**
+- The steps make a character darker on the whole. A shader that does not sample its texture as expected keeps its light, with
+  a warning in the log.
+- Haze and light beams in front of a character are darkened by the line too, and the game's depth of field softens it.
+- Locks of hair a few pixels wide come out nearly black with the thick outline.
+- No outline with multisampled targets. The lengths are meters, the unit of GH Warriors of Rock's world.
+
+**Revisit if:** a game's world has another unit, or a character shares its textures with the stage.

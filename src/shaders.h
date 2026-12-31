@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -35,6 +36,7 @@
 #include "Shader.h"
 #include "internal.h"
 #include "scale.h"
+#include "spirv_patch.h"
 
 namespace native_x_renderer {
 
@@ -89,11 +91,19 @@ class ShaderCache {
   // The dword indices in the system constants of the words in those ranges that a translation reads; nullptr while
   // its host shader is not ready (or it failed). Empty: nothing to specialize.
   const std::vector<uint32_t>* SpecializableWords(rex::gpu::SPIRVShader& shader, uint64_t modification);
+  // A draw of a cartoon character (D-next-43): the shader's texture that holds the character's colors, by its place, and how.
+  struct CartoonDraw {
+    uint32_t texture = 0;
+    spirv::Cartoon look;
+    bool steps = false;    // the steps of light
+    uint32_t outline = 0;  // Outline: 0 none
+  };
   // The host shader of that translation with those words fixed to `values` (one per index, in their order), `key`
   // a hash of them; made on a worker like a translation. nullptr with `pending` set until it is ready; nullptr
   // without it if it could not be made.
   Diligent::IShader* GetSpecializedShader(rex::gpu::SPIRVShader& shader, uint64_t modification, uint64_t key,
-                                          const uint32_t* values, bool& pending);
+                                          const uint32_t* values, bool& pending,
+                                          const CartoonDraw* cartoon = nullptr);
   // Specialized host shaders made so far.
   size_t specialized_count() const { return specialized_count_; }
 
@@ -129,6 +139,7 @@ class ShaderCache {
     const HostShader* base = nullptr;
     std::vector<uint32_t> values;
     uint64_t key = 0;
+    std::optional<CartoonDraw> cartoon;
   };
 
   void Worker();

@@ -28,10 +28,12 @@
 #include <bit>
 #include <cmath>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -1084,8 +1086,13 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
   FillSystemConstants(draw);
   // D146: the pipeline with the pixel shader specialized to those constants, once compiled.
   IPipelineState* pso = pipeline->pso;
+  uint32_t outline = 0;  // D-next-43
   if (pixel_shader && shaders_->specialize() && pipeline->signature && !pipeline->motion) {
-    pso = ChoosePipeline(*pipeline, state, *pixel_shader, pixel_modification_value);
+    ShaderCache::CartoonDraw cartoon;
+    const bool is_cartoon = cartoon_ && IsCartoon(*pixel_shader, cartoon);
+    pso = ChoosePipeline(*pipeline, state, *pixel_shader, pixel_modification_value,
+                         is_cartoon && cartoon.steps ? &cartoon : nullptr);
+    if (is_cartoon) outline = cartoon.outline;
   }
   {
     MappedBuffer map(queue, system_constants_buffer_);
@@ -1554,6 +1561,11 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     DrawAttribs attribs{primitives.host_draw_vertex_count, DRAW_FLAG_NONE};
     queue.Push([attribs](IDeviceContext* context) { context->Draw(attribs); });
   }
+  if (outline && outline_ && output_sized && !waiting_for_scene_ && depth &&
+      depth->samples == 1 && state.depth_enable && state.depth_write) {
+    DrawOutlineMask(*pipeline, state, *depth, outline,
+                    {set, index_buffer, index_offset, index_type, primitives.host_draw_vertex_count});
+  }
 
   // D-next-15: with those that blend: GH Warriors of Rock draws whole venues with blending on, opaque by their alpha.
   if (world_vote_ && !waiting_for_scene_ && output_sized && state.depth_write && !vertex_registers_.empty()) {
@@ -1811,16 +1823,120 @@ uint32_t DrawPath::DrawObjectMotion(ITextureView* motion, ITextureView* depth) {
   return drawn;
 }
 
+void DrawPath::DrawOutlineMask(Pipeline& pipeline, const PipelineState& state, const HostTarget& depth,
+                               uint32_t outline, const OutlineDraw& draw) {
+  // A variant of the draw's pipeline (D146), which shares its resource signature, and so its bindings and constants.
+  constexpr uint64_t kOutlineVariant = 0x4F55544C494E4521;
+  Pipeline::Variant& variant = pipeline.variants[kOutlineVariant + outline];
+  if (variant.failed) return;
+  if (!variant.pso) {
+    PipelineState mask = state;
+    std::fill(std::begin(mask.rtv_formats), std::end(mask.rtv_formats), uint16_t(0));
+    mask.rtv_formats[0] = uint16_t(Outline::kMaskFormat);
+    mask.render_target_count = 1;
+    mask.depth_write = 0;
+    mask.depth_func = uint8_t(COMPARISON_FUNC_EQUAL);
+    mask.stencil_enable = 0;
+    mask.stencil_read_mask = mask.stencil_write_mask = 0;
+    std::memset(mask.stencil_front, 0, sizeof(mask.stencil_front));
+    std::memset(mask.stencil_back, 0, sizeof(mask.stencil_back));
+    std::memset(mask.targets, 0, sizeof(mask.targets));
+    mask.targets[0].write_mask = uint8_t(COLOR_MASK_RED);
+    variant.pso = pipelines_->CreateVariant(mask, outline_->mask_shader(outline));
+    if (!variant.pso) {
+      variant.failed = true;
+      return;
+    }
+    ++pipelines_unsaved_;  // kept in the pipeline cache with the others (D42)
+  }
+  if (!pipelines_->VariantReady(variant)) return;
+  bool first = false;
+  ITextureView* target = outline_->Mask(depth.width, depth.height, first);
+  if (!target) return;
+  IShaderResourceBinding* srb = draw.set ? draw.set->srb.RawPtr() : pipeline.srb.RawPtr();
+  device_->queue().Push([target, first, view = depth.view, pso = variant.pso.RawPtr(), srb, viewport = viewport_,
+                         scissor = scissor_, draw](IDeviceContext* context) {
+    ITextureView* colors[1] = {target};
+    context->SetRenderTargets(1, colors, view, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (first) {
+      const float none[4] = {-1.0f, 0.0f, 0.0f, 0.0f};
+      context->ClearRenderTarget(target, none, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    }
+    context->SetPipelineState(pso);
+    context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    context->SetViewports(1, &viewport, 0, 0);
+    context->SetScissorRects(1, &scissor, 0, 0);
+    if (draw.index_buffer) {
+      context->SetIndexBuffer(draw.index_buffer, draw.index_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+      DrawIndexedAttribs attribs{draw.vertex_count, draw.index_type, DRAW_FLAG_NONE};
+      context->DrawIndexed(attribs);
+    } else {
+      DrawAttribs attribs{draw.vertex_count, DRAW_FLAG_NONE};
+      context->Draw(attribs);
+    }
+  });
+  TargetsChanged();
+}
+
+void DrawPath::UpdateCartoon() {
+  const auto& settings = GetSettings();
+  cartoon_ = std::clamp(settings.cartoon.Get(), 0, 2);
+  if (!cartoon_) return;
+  cartoon_look_.paint = cartoon_ == 2;
+  cartoon_look_.band = std::clamp(float(settings.cartoon_step.Get()), 0.25f, 8.0f);
+  cartoon_look_.top = std::clamp(float(settings.cartoon_top.Get()), 0.05f, 16.0f);
+  cartoon_look_.soft = std::clamp(float(settings.cartoon_soft.Get()), 0.0f, 1.0f);
+  const std::string file = settings.cartoon_textures.Get();
+  if (file == cartoon_file_) return;
+  cartoon_file_ = file;
+  cartoon_textures_.clear();
+  std::ifstream in(std::filesystem::path(reinterpret_cast<const char8_t*>(file.c_str())));
+  for (std::string line; std::getline(in, line);) {
+    if (line.size() < 16 || line.find_first_not_of("0123456789abcdefABCDEF") < 16) continue;
+    CartoonMark mark;
+    std::istringstream words(line.substr(16));
+    for (std::string word; words >> word;) {
+      const char* value = word.c_str() + word.find('=') + 1;
+      if (word.starts_with("cartoon=")) mark.steps = std::atoi(value) != 0;
+      if (word.starts_with("outline=")) mark.outline = uint32_t(std::clamp(std::atoi(value), 0, int(Outline::kThickest)));
+    }
+    cartoon_textures_[std::stoull(line.substr(0, 16), nullptr, 16)] = mark;
+  }
+  REXLOG_INFO("[native_x_renderer] cartoon: {} textures in {}", cartoon_textures_.size(), file);
+}
+
+bool DrawPath::IsCartoon(const rg::SPIRVShader& pixel_shader, ShaderCache::CartoonDraw& cartoon) const {
+  if (cartoon_textures_.empty()) return false;
+  const auto& bindings = pixel_shader.GetTextureBindingsAfterTranslation();
+  for (uint32_t i = 0; i < uint32_t(bindings.size()); ++i) {
+    const auto& binding = bindings[i];
+    if (binding.is_signed || binding.dimension != xenos::FetchOpDimension::k2D) continue;
+    const auto listed = cartoon_textures_.find(guest_textures_->BaseHash(binding.fetch_constant));
+    if (listed == cartoon_textures_.end()) continue;
+    // One flat color shows every listed draw, whatever its marks.
+    cartoon.steps = listed->second.steps || cartoon_look_.paint;
+    cartoon.outline = cartoon_look_.paint ? 0 : listed->second.outline;
+    cartoon.texture = i;
+    cartoon.look = cartoon_look_;
+    // The shader makes a texture the game marks as gamma linear, after the sample the light is measured against.
+    const uint32_t signs = system_constants_.texture_swizzled_signs[binding.fetch_constant >> 2] >>
+                           (8 * (binding.fetch_constant & 3));
+    cartoon.look.gamma_albedo = (signs & 3) == uint32_t(xenos::TextureSign::kGamma);
+    return true;
+  }
+  return false;
+}
+
 IPipelineState* DrawPath::ChoosePipeline(Pipeline& pipeline, const PipelineState& state, rg::SPIRVShader& pixel_shader,
-                                         uint64_t pixel_modification) {
-  if (pipeline.specializable < 0) return pipeline.pso;
+                                         uint64_t pixel_modification, const ShaderCache::CartoonDraw* cartoon) {
+  if (pipeline.specializable < 0 && !cartoon) return pipeline.pso;
   if (!pipeline.specializable) {
     // The pipeline was made with the translation's host shader: its specializable words are known.
     const std::vector<uint32_t>* words = shaders_->SpecializableWords(pixel_shader, pixel_modification);
     if (!words) return pipeline.pso;
     pipeline.specializable = words->empty() ? -1 : 1;
     pipeline.specialized_words = words;
-    if (words->empty()) return pipeline.pso;
+    if (words->empty() && !cartoon) return pipeline.pso;
     // Per word, the bits of the textures the shader samples: a draw leaves the others' signs, swizzles and scale bits
     // as the last draw set them (FillSystemConstants), which the shader never reads; masked, they make no variant.
     using Constants = Translator::SystemConstants;
@@ -1848,7 +1964,14 @@ IPipelineState* DrawPath::ChoosePipeline(Pipeline& pipeline, const PipelineState
   const uint32_t* constants = reinterpret_cast<const uint32_t*>(&system_constants_);
   std::array<uint32_t, sizeof(Translator::SystemConstants) / sizeof(uint32_t)> values;
   for (size_t i = 0; i < words.size(); ++i) values[i] = constants[words[i]] & pipeline.specialized_masks[i];
-  const uint64_t key = XXH3_64bits(values.data(), words.size() * sizeof(uint32_t));
+  uint64_t key = XXH3_64bits(values.data(), words.size() * sizeof(uint32_t));
+  if (cartoon) {
+    // D-next-43: a variant of its own, for each place of the texture and each look.
+    const float look[6] = {float(cartoon->texture), cartoon->look.paint ? 1.0f : 0.0f,
+                           cartoon->look.gamma_albedo ? 1.0f : 0.0f, cartoon->look.band, cartoon->look.top,
+                           cartoon->look.soft};
+    key = XXH3_64bits_withSeed(look, sizeof(look), key);
+  }
   Pipeline::Variant* variant = pipeline.last_variant;
   if (!variant || pipeline.last_variant_key != key) {
     auto it = pipeline.variants.find(key);
@@ -1864,7 +1987,8 @@ IPipelineState* DrawPath::ChoosePipeline(Pipeline& pipeline, const PipelineState
   if (!variant->pso) {
     // Its shader first (a worker makes it), then its pipeline (DiligentCore's threads compile it).
     bool pending = false;
-    IShader* shader = shaders_->GetSpecializedShader(pixel_shader, pixel_modification, key, values.data(), pending);
+    IShader* shader = shaders_->GetSpecializedShader(pixel_shader, pixel_modification, key, values.data(), pending,
+                                                     cartoon);
     if (!shader) {
       if (!pending) variant->failed = true;
       return pipeline.pso;
@@ -2059,6 +2183,7 @@ void DrawPath::EndFrame(bool view_continues) {
   if (memory_) memory_->EndFrame();
   if (guest_textures_) guest_textures_->BeginFrame(device_->frames_expected() + 1, device_->frames_completed());
   if (textures_) textures_->BeginFrame();
+  UpdateCartoon();
   // Object motion (D48): what DLAA did not draw (no main view this frame) is dropped. A view paused for the next frame
   // (D159) keeps its draws for the matching: each frame of a pair then finds its own kind of draws in the last pair,
   // two frames back, which the draws of the frame in between would not have. Its motion draws go all the same: they

@@ -3,6 +3,8 @@
 #include "spirv_patch.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <array>
 #include <initializer_list>
 #include <string>
@@ -996,6 +998,164 @@ std::vector<uint32_t> ClampColorOutputs(const uint32_t* words, size_t word_count
       Append(out, kOpStore, {op[0], color});
       patched = true;
     }
+    i += count;
+  }
+  if (!patched) return {};
+  out[3] = bound;
+  return out;
+}
+
+std::vector<uint32_t> CartoonColor(const uint32_t* words, size_t word_count, const std::string& image,
+                                   const Cartoon& cartoon) {
+  constexpr uint32_t kOpExtInst = 12, kOpConstantComposite = 44, kOpCompositeConstruct = 80, kOpCompositeExtract = 81,
+                     kOpSampledImage = 86, kOpImageSampleImplicitLod = 87, kOpImageSampleExplicitLod = 88,
+                     kOpFAdd = 129, kOpFSub = 131, kOpFMul = 133, kOpFDiv = 136, kOpFwidth = 209;
+  constexpr uint32_t kGlslFloor = 8, kGlslFract = 10, kGlslExp2 = 29, kGlslLog2 = 30, kGlslFMin = 37, kGlslFMax = 40,
+                     kGlslFClamp = 43;
+  if (word_count < kHeaderWords) return {};
+  uint32_t bound = words[3];
+  uint32_t glsl = 0, image_variable = 0, type_float = 0, type_vec4 = 0, pointer_private = 0, output = 0;
+  size_t functions = 0;  // where the first one starts: after every type, constant and variable
+  std::unordered_map<uint32_t, uint32_t> pointees, outputs;  // pointer type -> pointee; output variable -> pointer type
+  std::unordered_map<uint32_t, uint32_t> locations;
+  for (size_t i = kHeaderWords; i < word_count;) {
+    const uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    if (!count || i + count > word_count) return {};
+    const uint32_t* op = words + i + 1;
+    switch (opcode) {
+      case kOpExtInstImport:
+        if (ReadString(op + 1, count - 2) == "GLSL.std.450") glsl = op[0];
+        break;
+      case kOpName:
+        if (count >= 3 && ReadString(op + 1, count - 2) == image) image_variable = op[0];
+        break;
+      case kOpTypeFloat:
+        if (op[1] == 32) type_float = op[0];
+        break;
+      case kOpTypeVector:
+        if (type_float && op[1] == type_float && op[2] == 4) type_vec4 = op[0];
+        break;
+      case kOpTypePointer:
+        pointees[op[0]] = op[2];
+        if (op[1] == kStorageClassPrivate && type_vec4 && op[2] == type_vec4) pointer_private = op[0];
+        break;
+      case kOpVariable:
+        if (op[2] == kStorageClassOutput) outputs[op[1]] = op[0];
+        break;
+      case kOpDecorate:
+        if (count >= 4 && op[1] == kDecorationLocation) locations[op[0]] = op[2];
+        break;
+      case kOpFunction:
+        if (!functions) functions = i;
+        break;
+      default: break;
+    }
+    i += count;
+  }
+  for (const auto& [variable, pointer] : outputs) {
+    const auto location = locations.find(variable);
+    if (location != locations.end() && location->second == 0 && pointees[pointer] == type_vec4) output = variable;
+  }
+  if (!glsl || !type_vec4 || !output || !functions || (!cartoon.paint && !image_variable)) return {};
+
+  std::vector<uint32_t> globals;
+  auto constant = [&](float value) {
+    const uint32_t id = bound++;
+    uint32_t bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    Append(globals, kOpConstant, {type_float, id, bits});
+    return id;
+  };
+  if (!pointer_private) {
+    pointer_private = bound++;
+    Append(globals, kOpTypePointer, {pointer_private, kStorageClassPrivate, type_vec4});
+  }
+  const uint32_t zero = constant(0.0f), one = constant(1.0f), small = constant(1.0f / 256.0f);
+  const uint32_t darkest = constant(0.02f), slope = constant(std::max(cartoon.soft, 1e-4f));
+  const uint32_t to_first = constant(cartoon.place + cartoon.soft * 0.5f - std::log2(cartoon.top) / cartoon.band);
+  const uint32_t stops = constant(1.0f / cartoon.band), band = constant(cartoon.band), top = constant(cartoon.top);
+  const uint32_t white = bound++, albedo = bound++;
+  Append(globals, kOpConstantComposite, {type_vec4, white, one, one, one, one});
+  Append(globals, kOpVariable, {pointer_private, albedo, kStorageClassPrivate, white});
+
+  std::vector<uint32_t> out(words, words + kHeaderWords);
+  std::unordered_map<uint32_t, bool> images;  // the loads of the image, and what samples them
+  bool patched = false, sampled = false;
+  for (size_t i = kHeaderWords; i < word_count;) {
+    const uint32_t opcode = words[i] & 0xFFFF, count = words[i] >> 16;
+    const uint32_t* op = words + i + 1;
+    if (i == functions) out.insert(out.end(), globals.begin(), globals.end());
+    if (opcode == kOpEntryPoint && words[1] >= 0x00010400) {
+      // From SPIR-V 1.4 the entry point lists every variable it uses.
+      out.push_back(((count + 1) << 16) | kOpEntryPoint);
+      out.insert(out.end(), op, op + count - 1);
+      out.push_back(albedo);
+      i += count;
+      continue;
+    }
+    // The translator first clears the output, before any texture is sampled: only the color itself is patched.
+    if (opcode != kOpStore || op[0] != output || (!cartoon.paint && !sampled)) {
+      out.insert(out.end(), words + i, words + i + count);
+      if (opcode == kOpLoad && op[2] == image_variable) images[op[1]] = true;
+      if (opcode == kOpSampledImage && images.count(op[2])) images[op[1]] = true;
+      if ((opcode == kOpImageSampleImplicitLod || opcode == kOpImageSampleExplicitLod) && op[0] == type_vec4 &&
+          images.count(op[2])) {
+        Append(out, kOpStore, {albedo, op[1]});
+        sampled = true;
+      }
+      i += count;
+      continue;
+    }
+    patched = true;
+    auto unary = [&](uint32_t function, uint32_t a) {
+      const uint32_t id = bound++;
+      Append(out, kOpExtInst, {type_float, id, glsl, function, a});
+      return id;
+    };
+    auto binary = [&](uint32_t function, uint32_t a, uint32_t b) {
+      const uint32_t id = bound++;
+      Append(out, kOpExtInst, {type_float, id, glsl, function, a, b});
+      return id;
+    };
+    auto math = [&](uint32_t operation, uint32_t a, uint32_t b) {
+      const uint32_t id = bound++;
+      Append(out, operation, {type_float, id, a, b});
+      return id;
+    };
+    std::array<uint32_t, 4> color;
+    auto extract = [&](uint32_t vector, uint32_t component) {
+      const uint32_t id = bound++;
+      Append(out, kOpCompositeExtract, {type_float, id, vector, component});
+      return id;
+    };
+    for (uint32_t c = 0; c < 4; ++c) color[c] = extract(op[1], c);
+    const uint32_t result = bound++;
+    if (cartoon.paint) {
+      Append(out, kOpCompositeConstruct, {type_vec4, result, one, zero, one, color[3]});
+    } else {
+      const uint32_t own = bound++;
+      Append(out, kOpLoad, {type_vec4, own, albedo});
+      uint32_t base = binary(kGlslFMax, binary(kGlslFMax, extract(own, 0), extract(own, 1)), extract(own, 2));
+      if (cartoon.gamma_albedo) base = math(kOpFMul, base, base);
+      const uint32_t brightest = binary(kGlslFMax, binary(kGlslFMax, color[0], color[1]), color[2]);
+      const uint32_t light =
+          binary(kGlslFMax, math(kOpFDiv, brightest, binary(kGlslFMax, base, darkest)), small);
+      // The nearest step, 0 the brightest and -1 the next below; its edge as wide as a pixel.
+      const uint32_t height = math(kOpFAdd, math(kOpFMul, unary(kGlslLog2, light), stops), to_first);
+      const uint32_t width = bound++;
+      Append(out, kOpFwidth, {type_float, width, height});
+      const uint32_t edge = bound++;
+      Append(out, kOpExtInst, {type_float, edge, glsl, kGlslFClamp,
+                               math(kOpFDiv, unary(kGlslFract, height), binary(kGlslFMax, width, slope)), zero, one});
+      const uint32_t step = math(kOpFAdd, math(kOpFSub, unary(kGlslFloor, height), one), edge);
+      const uint32_t stepped =
+          math(kOpFMul, unary(kGlslExp2, math(kOpFMul, binary(kGlslFMin, step, zero), band)), top);
+      const uint32_t scale = math(kOpFDiv, stepped, light);
+      const uint32_t red = math(kOpFMul, color[0], scale), green = math(kOpFMul, color[1], scale),
+                     blue = math(kOpFMul, color[2], scale);
+      Append(out, kOpCompositeConstruct, {type_vec4, result, red, green, blue, color[3]});
+    }
+    Append(out, kOpStore, {output, result});
     i += count;
   }
   if (!patched) return {};
