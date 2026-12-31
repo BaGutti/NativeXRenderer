@@ -7409,7 +7409,11 @@ build, which has more effects than this branch. A character without a mark besid
 its pixels change by up to 8 of 255. One with `cartoon=0` and its outline forced off: not one pixel differs. With hard edges
 between the steps (`cartoon_soft` 0) an arm in strong side light showed teeth, as the light's small changes went from one
 step to the other; at 0.3 they are nearly gone. This branch's own sources, put on the branch of the Linux port, were run once
-in the same place: steps, both outlines and the character without a mark as expected. The cost is not measured yet.
+in the same place: steps, both outlines and the character without a mark as expected.
+
+The cost, with the same build as the pictures, the card alone, the scene frozen, rendered at 2560x1440, four characters marked, each
+case measured twice: 2.23 ms a frame with it off, 2.23 with the steps, 2.61 with the outlines, 2.62 with both. So the steps cost
+nothing that shows, and the outlines about 0.4 ms, 0.27 of them the pass at the view's end.
 
 **Limits:**
 - The steps make a character darker on the whole. A shader that does not sample its texture as expected keeps its light, with
