@@ -52,6 +52,8 @@ that line.
   already made with them swapped to make up for it shows them swapped now. `texture_dump` writes the 8_8_8_8 files with their
   colors as drawn.
 - An image larger than a texture without mips shimmered: its own mips are used.
+- A program that a game loads both ways, from memory and inside a command, was copied again at every change between the two,
+  and every copy was kept until the game closed (D-next-45). Memory grew faster than it should; some growth remains.
 
 ## 0.12.1 (2026-12-08)
 
