@@ -671,13 +671,16 @@ void StateTracker::Gather(const Pending& p, Call call, bool draw, const uint8_t*
       continue;
     }
     uint64_t hash = XXH3_64bits(ucode, size_t(load.dwords) * sizeof(uint32_t));
-    const Program*& recent = recent_programs_[hash & 255];
+    // Each way of loading has its own entry: a program loaded both ways would replace itself at every change, and what
+    // is replaced is kept.
+    const uint64_t key = load.immediate ? ~hash : hash;
+    const Program*& recent = recent_programs_[key & 255];
     if (recent && recent->hash == hash && recent->ucode.size() == load.dwords && recent->immediate == load.immediate) {
       programs_[load.type] = recent;
       if (at) *at = {load.address, load.dwords, recent};
       continue;
     }
-    std::shared_ptr<const Program>& cached = program_cache_[hash];
+    std::shared_ptr<const Program>& cached = program_cache_[key];
     if (!cached || cached->ucode.size() != load.dwords || cached->immediate != load.immediate) {
       // One it replaces stays alive: a command may still point at it (D72).
       if (cached) replaced_programs_.push_back(std::move(cached));

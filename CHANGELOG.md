@@ -96,6 +96,8 @@ that line.
 - An image larger than a texture without mips shimmered: its own mips are used.
 - On Linux: a fullscreen game drew at the size its window had before its first frame (D-next-13), and could crash as it
   closed (D-next-14).
+- A program that a game loads both ways, from memory and inside a command, was copied again at every change between the two,
+  and every copy was kept until the game closed (D-next-45). Memory grew faster than it should; some growth remains.
 
 ## 0.12.1 (2026-12-08)
 

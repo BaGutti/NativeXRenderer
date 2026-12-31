@@ -8043,3 +8043,48 @@ looked at closely.
 
 **Limits:** what is high or far from what it would shade casts a fainter shadow or none. A tenth of the hair is still darker than
 half of what it is without rays; why is not known.
+
+## D-next-45 — A program loaded both ways keeps one copy for each (2026-12-31, BaGutti)
+
+**Context:** in GH Warriors of Rock the process's memory grew with every song played. The tracker keeps one copy of each program by the
+hash of its microcode, and replaces it when the same hash comes with another length or another way of loading (`IM_LOAD` or
+`IM_LOAD_IMMEDIATE`, `Program::immediate`). What it replaces stays in `replaced_programs_` until the game closes, since a command may
+still point at it (D72). The game loads some of its programs both ways, so the two copies replaced each other all the time: 95,001 times
+in two laps of eight songs, every one of them for the way of loading and none for the length.
+
+**Decision:** each way of loading has its own entry in `program_cache_` and `recent_programs_`: the key is the hash, inverted for the
+immediate loads. `Program::hash` stays the microcode's. `replaced_programs_` stays too, for the same key with another length.
+
+**Alternatives:** freeing the replaced copies when no command points at them (a count or a frame's number in every command, for copies
+that need not be made); one copy for both ways (the observer and the error for a program the SDK cannot analyze say how
+a program was loaded, and would then be wrong); the pair of hash and way of loading as the map's key (a hash function for it, for the
+same result).
+
+**Results** (GH Warriors of Rock, Linux, Vulkan, Radeon; this change on a branch with other work; eight songs played twice in one session;
+one run of each):
+
+| | Before | With it |
+|---|---|---|
+| Copies replaced and kept | 95,001 | 0 |
+| The allocator's memory in use, first song to last | 569 to 802 MB | 533 to 713 MB |
+| Of that, the second time through the same songs | 62 MB | 42 MB |
+
+- **Time:** no difference in the process's CPU time or in the frame interval, in two runs of each over three songs. The runs of one
+  build differ among themselves as much as the two builds do.
+- **Programs:** in a build that compares the program the tracker takes with the microcode just loaded, none of 14 million loads (2.9
+  million of them immediate) in eight songs had another microcode or another way of loading.
+- **Observer:** 12 captures of two frames in three songs: 16,228 of 18,524 draw packets were paired with their call, and all of those
+  match the GPU's programs, render state and fetch constants. The other 2,296 were not compared, nor were any float, bool or loop
+  constants. Without this change, 14 of 16 captures match too. In the other two, and in captures of 60 frames with and without the
+  change, programs differ: most likely the command buffer ring came round, and a packet was compared with a later call written at its
+  address. The sign of it is many more matched packets than calls (4,539 for 2,533); in the 12 captures the two are equal.
+- **Picture:** the menus' pictures differ between the builds as they do between two runs of one. Those of three songs look right, but cannot
+  be laid over each other: the game draws the venue by lot.
+- **Crashes:** none while playing, and none in seven runs left by the game's menu or by closing its window.
+
+**Limits:** the growth is smaller, not gone. By a sampled profile, what is left in the second lap is mostly two buffers that keep the largest size they
+ever had: the inline vertices of the 4,096 command slots, and the record queue's copies. Neither is changed here.
+That no command is left with a freed copy was checked by reading only: nothing is freed before the tracker is. Not looked at: the other
+games, and Windows.
+
+**Revisit if:** `replaced_programs_` grows again (a game that loads programs of one hash with several lengths).

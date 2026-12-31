@@ -260,9 +260,10 @@ class StateTracker {
   bool keep_record_ = true;
   size_t applied_to_ = 0;  // how much of record_ the tracker's own file has taken
   std::array<const Program*, 2> programs_{};
-  // Every program loaded so far, by the hash of its microcode: one shared copy each, loaded again without a copy.
+  // Every program loaded so far, by the hash of its microcode (inverted for the immediate loads): one shared copy each,
+  // loaded again without a copy.
   std::unordered_map<uint64_t, std::shared_ptr<const Program>> program_cache_;
-  std::vector<std::shared_ptr<const Program>> replaced_programs_;  // the same hash loaded otherwise: kept alive
+  std::vector<std::shared_ptr<const Program>> replaced_programs_;  // the same key with another length: kept alive
   // The programs loaded last, by the low bits of their hash: most loads find theirs here, without the map (D72).
   std::array<const Program*, 256> recent_programs_{};
   // The program last loaded from each guest address (IM_LOAD; not the immediate ones, whose address is in the command
