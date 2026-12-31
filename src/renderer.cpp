@@ -31,6 +31,7 @@
 #include "overlay.h"
 #include "queries.h"
 #include "scaling.h"
+#include "outline.h"
 #include "internal.h"
 #include "machine.h"
 #include "state.h"
@@ -120,6 +121,7 @@ uint32_t g_scene_scaled = 0;  // applications since the last stats line
 // Ambient occlusion of our own on the main 3D view (D178).
 bool g_ao = false;
 AmbientOcclusion g_ambient_occlusion;
+Outline g_outline;  // D-next: the cartoon characters'
 uint32_t g_ao_applied = 0, g_ao_no_camera = 0;  // since the last stats line
 // D191: a solid draw (no blend) wrote the view's depth; for a view over two frames (D159), its first frame's; views left
 // without the occlusion for want of one, since the stats line.
@@ -452,7 +454,8 @@ class FrameTimer {
 class PassTimer {
  public:
   enum Kind : uint8_t {
-    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion
+    kFrameStart, kDraw, kClear, kResolve, kAntialiasing, kUpscaler, kUploads, kPresent, kMotion, kAmbientOcclusion,
+    kOutline
   };
   // A draw's flags in its key.
   static constexpr uint32_t kDepthOnly = 1, kReduced = 2, kShadow = 4, kNative = 8;
@@ -498,7 +501,7 @@ class PassTimer {
     if (it != keys_.end()) return it->second;
     static const char* const kNames[] = {"frame start", "draws", "clears", "resolve", "antialiasing", "upscaler",
                                          "uploads", "present", "upscaler's motion draws",
-                                         "ambient occlusion"};
+                                         "ambient occlusion", "outline"};
     std::string label = kNames[kind];
     if (width && height) label += std::format(" {}x{}", width, height);
     if (flags & kDepthOnly) label += " depth";
@@ -1140,6 +1143,7 @@ void ExecuteDraw(const Command& c) {
     g_draw = std::move(draw);
     g_draw->SetUploadAhead(UploadAhead);
     g_draw->SetTextureSizeConstants(g_profile->texture_size_constants, g_profile->texture_size_constant_count);
+    g_draw->SetOutline(g_outline.active() ? &g_outline : nullptr);
     g_draw->SetTexelOffsetConstants(g_profile->texel_offset_constants, g_profile->texel_offset_constant_count);
   }
   std::array<HostTarget*, 5> targets;
@@ -1178,7 +1182,8 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetAspectBox(g_aspect_box);
   // The main view's draws: their targets kept for the upscaler, and jittered (a view found from the draws only after a
   // frame whose view reached the upscale point, D119). D174's spatial filter keeps the targets, without jitter.
-  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_view_lod_bias != 0.0f);
+  bool scene = g_scene_view && (g_temporal || g_spatial || g_ao || g_outline.active() ||
+                                g_view_lod_bias != 0.0f);
   // D159's log: a draw of a second frame while its view is awaited.
   const bool awaiting_pair_view = g_pair_views && g_pair_continues && !g_scene_view && !g_auto_view_done;
   bool jitter = scene && g_temporal && (!g_auto_views || g_auto_upscaled_last_frame);
@@ -1195,9 +1200,10 @@ void ExecuteDraw(const Command& c) {
   g_draw->SetObjectMotion(g_object_motion);
   // D174 and the ambient occlusion (D178): the view found from the draws needs their vertex constants, which the vote
   // keeps (it offers nothing without jitter).
-  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_view_lod_bias != 0.0f) && g_auto_views));
+  g_draw->SetCameraVote(g_camera_vote || ((g_spatial || g_ao || g_outline.active() || g_view_lod_bias != 0.0f) &&
+                                          g_auto_views));
   g_draw->SetViewLodBias(scene ? g_view_lod_bias : 0.0f);
-  g_draw->SetViewCameraWanted(g_ao && g_auto_views);
+  g_draw->SetViewCameraWanted((g_ao || g_outline.active()) && g_auto_views);
   std::array<DrawPath::Copy, 2> copies;
   for (uint32_t i = 0; i < c.copy_count; ++i) {
     copies[i] = {c.copies[i].address, c.data.data() + c.copies[i].offset, c.copies[i].size};
@@ -2095,6 +2101,24 @@ void ApplyAmbientOcclusion() {
   if (g_draw) g_draw->TargetsChanged();
 }
 
+// D-next: the cartoon characters' outline, which the upscaler then smooths with the view.
+void ApplyOutline() {
+  const HostTarget* color = g_scene_color;
+  const HostTarget* depth = g_scene_depth;
+  AmbientOcclusion::Camera camera;
+  float z_min = 0.0f, z_max = 1.0f;
+  if (!g_draw || !depth || !g_outline.Take(depth->width, depth->height) || !color || !color->view || !depth->srv ||
+      color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
+      !AmbientOcclusionCamera(camera, z_min, z_max)) {
+    return;
+  }
+  PassScope pass(PassTimer::kOutline);
+  Record([view = color->view, srv = depth->srv, camera, z_min, z_max](IDeviceContext* context) {
+    g_outline.Draw(context, view, srv, camera, z_min, z_max);
+  });
+  g_draw->TargetsChanged();
+}
+
 // The main 3D view's end: DLSS or FSR 3.1 on its color and depth, before the game's post-processing reads them.
 void UpscaleScene() {
   if (!g_scene_view) return;
@@ -2114,6 +2138,7 @@ void UpscaleScene() {
   }
   // D178: the ambient occlusion first, so that the upscaler and the game's post-processing take the occluded view.
   if (g_ao) ApplyAmbientOcclusion();
+  if (g_outline.active()) ApplyOutline();
   g_ao_surfaces_copied = g_ao_solid_since_copy = false;  // D188
   g_ao_at_copy = g_ao_solid_since_at_copy = false;       // D-next-2
   g_ao_copies_in_view = 0;
@@ -3251,6 +3276,18 @@ bool Initialize(const Profile& profile, GpuHooks* graphics, void* native_window,
           g_auto_views = true;
           g_pair_views = profile.view_pause_outer_caller != 0;
         }
+      }
+    }
+    // D-next: the cartoon characters' outline, on the view found as the ambient occlusion's.
+    if (GetSettings().cartoon.Get() && !GetSettings().cartoon_textures.Get().empty()) {
+      std::string views = GetSettings().views.Get();
+      bool hooks = views == "hooks" || (views != "auto" && profile.view_hooks);
+      if (!hooks && !profile.upscale_resolve_caller) {
+        REXLOG_WARN("[native_x_renderer] the cartoon characters' outline: the game marks no views and its profile names "
+                    "no upscale point (D119): off");
+      } else if (g_outline.Initialize(device->device()) && !hooks && !g_auto_views) {
+        g_auto_views = true;
+        g_pair_views = profile.view_pause_outer_caller != 0;
       }
     }
     // D178: the main 3D view's mip bias, the view found from the draws when nothing else finds it.

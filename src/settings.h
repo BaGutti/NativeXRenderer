@@ -404,6 +404,26 @@ class Settings final : public rex::SettingOwner {
   REX_SETTING(bool, texture_reload, false,
               "Look at the folders of images that replace the game's textures twice a second and read again what "
                     "changed, to see an image as it is drawn (D-next-10)");
+  // draw.cpp
+  REX_SETTING(int32_t, cartoon, 0,
+              "Draw the characters that cartoon_textures lists as a cartoon: the light on them in a few hard steps, a black "
+                    "outline, or both, as the list says (D-next). 0: off; 1: on; 2: those draws in one flat color, to "
+                    "see which they are. The outline needs it on at startup");
+  // draw.cpp
+  REX_SETTING(std::string, cartoon_textures, "",
+              "The file that lists the textures of the characters drawn as a cartoon, one per line: its hash as "
+                    "native_x_renderer_texture_log gives it (16 hexadecimal digits), then cartoon=1 for the steps of "
+                    "light and outline=1 (thin) or 2 (thick) for the outline; what is not said is off");
+  // draw.cpp
+  REX_SETTING(double, cartoon_step, 1.0,
+              "The height of a cartoon character's steps of light, in stops: the higher, the fewer steps");
+  // draw.cpp
+  REX_SETTING(double, cartoon_top, 1.0,
+              "The brightest step of a cartoon character, over its texture's own color: the lower, the less shine");
+  // draw.cpp
+  REX_SETTING(double, cartoon_soft, 0.3,
+              "How wide the edge between two of a cartoon character's steps of light is, over a step (0 to 1). 0: a "
+                    "pixel, which shows the light's small changes as teeth");
   // texture_replacements.cpp
   REX_SETTING(bool, texture_log, false,
               "Log each texture the first time it loads: the hash of its base level that names a replacement "
@@ -522,6 +542,11 @@ inline constexpr struct {
     {"native_x_renderer_texture_replacements", "native_x_renderer.texture_replacements"},
     {"native_x_renderer_texture_memory_mb", "native_x_renderer.texture_memory_mb"},
     {"native_x_renderer_texture_reload", "native_x_renderer.texture_reload"},
+    {"native_x_renderer_cartoon", "native_x_renderer.cartoon"},
+    {"native_x_renderer_cartoon_textures", "native_x_renderer.cartoon_textures"},
+    {"native_x_renderer_cartoon_step", "native_x_renderer.cartoon_step"},
+    {"native_x_renderer_cartoon_top", "native_x_renderer.cartoon_top"},
+    {"native_x_renderer_cartoon_soft", "native_x_renderer.cartoon_soft"},
     {"native_x_renderer_texture_log", "native_x_renderer.texture_log"},
     {"native_x_renderer_texture_dump", "native_x_renderer.texture_dump"},
     {"native_x_renderer_prepare_pipelines", "native_x_renderer.prepare_pipelines"},

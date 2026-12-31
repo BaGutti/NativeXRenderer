@@ -45,6 +45,9 @@ that line.
 - `Profile::fill_screen_edge` (D-next-11), off unless the game asks: at a render scale above 1, the picture's first row and
   column, which a full-screen background does not reach, no longer show the 3D scene behind a menu. The setting
   `native_x_renderer.fill_screen_edge` turns it off.
+- `cartoon` (0, off, by default) draws the characters listed in the file `cartoon_textures` as a cartoon (D-next): the light
+  on them in a few steps, a black outline, thin or thick, or both, as the file says for each. `cartoon_step`,
+  `cartoon_top` and `cartoon_soft` set the steps.
 
 ### Fixed
 

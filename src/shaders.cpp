@@ -196,7 +196,7 @@ const std::vector<uint32_t>* ShaderCache::SpecializableWords(rg::SPIRVShader& sh
 }
 
 IShader* ShaderCache::GetSpecializedShader(rg::SPIRVShader& shader, uint64_t modification, uint64_t key,
-                                           const uint32_t* values, bool& pending) {
+                                           const uint32_t* values, bool& pending, const CartoonDraw* cartoon) {
   pending = false;
   rg::Shader::Translation* translation = shader.GetOrCreateTranslation(modification);
   auto base = host_shaders_.find(translation);
@@ -213,6 +213,7 @@ IShader* ShaderCache::GetSpecializedShader(rg::SPIRVShader& shader, uint64_t mod
     job.base = base->second.get();
     job.values.assign(values, values + words.size());
     job.key = key;
+    if (cartoon) job.cartoon = *cartoon;
     Queue(std::move(job));
     ++specialized_count_;
   }
@@ -327,14 +328,29 @@ void ShaderCache::MakeSpecializedShader(const Job& job) {
   const rg::Shader::Translation* translation = job.translation;
   auto finish = [&](uint32_t state) { job.host->state.store(state, std::memory_order_release); };
   std::vector<uint32_t> module = HostModule(*translation);
+  // A cartoon draw's shader may have no such words: the translation as it is, then.
   std::vector<uint32_t> spirv =
-      spirv::SpecializeUniformWords(module.data(), module.size(), "xe_uniform_system_constants", SpecializedRanges(),
-                                    job.base->specializable, job.values.data());
+      job.values.empty() ? module
+                         : spirv::SpecializeUniformWords(module.data(), module.size(), "xe_uniform_system_constants",
+                                                         SpecializedRanges(), job.base->specializable,
+                                                         job.values.data());
   std::string name = "PS " + std::to_string(translation->GetShader().GetUcodeDataHash()) + " mod " +
                      std::to_string(translation->GetModification()) + " specialized " + std::to_string(job.key);
   if (spirv.empty()) {
     REXLOG_WARN("[native_x_renderer] {}: could not be specialized (D146)", name);
     return finish(kFailed);
+  }
+  if (job.cartoon) {
+    std::vector<uint32_t> cartoon =
+        spirv::CartoonColor(spirv.data(), spirv.size(),
+                            std::string(kSignaturePrefix[1]) + "t" + std::to_string(job.cartoon->texture),
+                            job.cartoon->look);
+    if (cartoon.empty()) {
+      REXLOG_WARN("[native_x_renderer] {}: no cartoon colors for it", name);
+    } else {
+      spirv = std::move(cartoon);
+      name += " cartoon";
+    }
   }
   ShaderCreateInfo create_info;
   create_info.Desc.Name = name.c_str();

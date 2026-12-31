@@ -476,6 +476,12 @@ void GuestTextures::UpdateHostTextureBindings(uint32_t fetch_constant_mask) {
   ++generation_;
 }
 
+uint64_t GuestTextures::BaseHash(uint32_t fetch_constant) const {
+  const TextureBinding* binding = GetValidTextureBinding(fetch_constant);
+  if (!binding || !binding->texture) return 0;
+  return static_cast<const HostTexture*>(binding->texture)->base_hash.value_or(0);
+}
+
 ITextureView* GuestTextures::GetView(uint32_t fetch_constant, xenos::FetchOpDimension dimension, bool is_signed,
                                      bool& other_dimension, bool& image_mips) {
   other_dimension = image_mips = false;

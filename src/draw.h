@@ -23,7 +23,9 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "Buffer.h"
@@ -34,8 +36,10 @@
 #include "camera_vote.h"
 #include "ao.h"
 #include "motion.h"
+#include "outline.h"
 #include "pipelines.h"
 #include "scale.h"
+#include "shaders.h"
 #include "state.h"
 #include "textures.h"
 
@@ -215,6 +219,8 @@ class DrawPath {
   // `depth`'s (the depth-stencil view of the main view's depth target), over the camera's motion. Returns
   // how many were drawn. Binds its own targets (the next draw binds its own again).
   uint32_t DrawObjectMotion(Diligent::ITextureView* motion, Diligent::ITextureView* depth);
+  // D-next: the outline of the cartoon characters, whose draws go into its texture too; null: none.
+  void SetOutline(Outline* outline) { outline_ = outline; }
 
   struct Stats {
     uint32_t draws = 0, drawn = 0, no_targets = 0, failed = 0;
@@ -289,7 +295,22 @@ class DrawPath {
   // D146: the pipeline the draw binds: its variant for the pixel shader specialized to the system constants just
   // filled, once compiled (requested on first use); the pipeline's own until then.
   Diligent::IPipelineState* ChoosePipeline(Pipeline& pipeline, const PipelineState& state,
-                                           rex::gpu::SPIRVShader& pixel_shader, uint64_t pixel_modification);
+                                           rex::gpu::SPIRVShader& pixel_shader, uint64_t pixel_modification,
+                                           const ShaderCache::CartoonDraw* cartoon);
+  // D-next: the cartoon characters' settings as the frame has them, and whether a draw is one of theirs.
+  void UpdateCartoon();
+  bool IsCartoon(const rex::gpu::SPIRVShader& pixel_shader, ShaderCache::CartoonDraw& cartoon) const;
+  // Draws a cartoon draw's depth again into the outline's texture, where it is what the depth target holds, with the
+  // shader resources the draw has just committed. Nothing while its pipeline is not compiled.
+  struct OutlineDraw {
+    const BindingSet* set;
+    Diligent::IBuffer* index_buffer;
+    uint64_t index_offset;
+    Diligent::VALUE_TYPE index_type;
+    uint32_t vertex_count;
+  };
+  void DrawOutlineMask(Pipeline& pipeline, const PipelineState& state, const HostTarget& depth, uint32_t outline,
+                       const OutlineDraw& draw);
   // Keeps a draw that moved for DrawObjectMotion (D48).
   struct MotionDraw;
   void KeepMotionDraw(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
@@ -374,6 +395,16 @@ class DrawPath {
   Mat4d scene_start_matrix_{};
   float scene_start_z_[2] = {0.0f, 1.0f};
   float view_lod_bias_ = 0.0f;  // D178
+  int32_t cartoon_ = 0;         // D-next
+  spirv::Cartoon cartoon_look_;
+  std::string cartoon_file_;
+  // What the list says of a texture's character.
+  struct CartoonMark {
+    bool steps = false;
+    uint32_t outline = 0;
+  };
+  std::unordered_map<uint64_t, CartoonMark> cartoon_textures_;
+  Outline* outline_ = nullptr;
   bool view_camera_wanted_ = false, view_camera_found_ = false;  // D178
   AmbientOcclusion::Camera view_camera_{};
   float view_camera_z_[2] = {0.0f, 1.0f};
