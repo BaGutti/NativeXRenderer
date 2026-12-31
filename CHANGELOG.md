@@ -86,7 +86,8 @@ that line.
   and kept within `hd_textures_memory` (D-next-28).
 - `cartoon` (0, off, by default) draws the characters listed in the file `cartoon_textures` as a cartoon (D-next-43): the light
   on them in a few steps, a black outline, thin or thick, or both, as the file says for each. `cartoon_step`,
-  `cartoon_top` and `cartoon_soft` set the steps.
+  `cartoon_top` and `cartoon_soft` set the steps. `cartoon_outline` (2) limits the outline of all of them: 0 none, 1 thin,
+  2 as the file says (D-next-46).
 
 ### Fixed
 

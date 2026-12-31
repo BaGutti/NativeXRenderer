@@ -425,6 +425,7 @@ class DrawPath {
   std::vector<ViewCamera> view_cameras_;
   int32_t cartoon_ = 0;         // D-next-43
   spirv::Cartoon cartoon_look_;
+  uint32_t cartoon_outline_ = 0;  // D-next-46: the thickest outline they get
   std::string cartoon_file_;
   // What the list says of a texture's character.
   struct CartoonMark {

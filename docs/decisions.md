@@ -8088,3 +8088,15 @@ That no command is left with a freed copy was checked by reading only: nothing i
 games, and Windows.
 
 **Revisit if:** `replaced_programs_` grows again (a game that loads programs of one hash with several lengths).
+
+## D-next-46 — One strength for every cartoon character's outline (2026-12-31, BaGutti)
+
+**Context:** D-next-43's list gives each character its outline, 0, 1 or 2. To see all of them thinner, or without one, a player had to
+write the list again.
+
+**Decision:** the setting `cartoon_outline`, 2 by default, is the thickest outline any of them gets: 0 none, 1 thin, 2 as the list
+says. The list stays the choice for each character: a thin one stays thin at 2.
+
+**Alternatives:** the same width for all, whatever the list says (a character chosen thin would come out thick).
+
+**Not looked at yet:** the picture and the cost at 0 and 1.

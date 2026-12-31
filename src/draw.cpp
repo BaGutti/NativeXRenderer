@@ -1883,6 +1883,7 @@ void DrawPath::UpdateCartoon() {
   cartoon_ = std::clamp(settings.cartoon.Get(), 0, 2);
   if (!cartoon_) return;
   cartoon_look_.paint = cartoon_ == 2;
+  cartoon_outline_ = uint32_t(std::clamp(settings.cartoon_outline.Get(), 0, int(Outline::kThickest)));
   cartoon_look_.band = std::clamp(float(settings.cartoon_step.Get()), 0.25f, 8.0f);
   cartoon_look_.top = std::clamp(float(settings.cartoon_top.Get()), 0.05f, 16.0f);
   cartoon_look_.soft = std::clamp(float(settings.cartoon_soft.Get()), 0.0f, 1.0f);
@@ -1915,7 +1916,7 @@ bool DrawPath::IsCartoon(const rg::SPIRVShader& pixel_shader, ShaderCache::Carto
     if (listed == cartoon_textures_.end()) continue;
     // One flat color shows every listed draw, whatever its marks.
     cartoon.steps = listed->second.steps || cartoon_look_.paint;
-    cartoon.outline = cartoon_look_.paint ? 0 : listed->second.outline;
+    cartoon.outline = cartoon_look_.paint ? 0 : std::min(listed->second.outline, cartoon_outline_);
     cartoon.texture = i;
     cartoon.look = cartoon_look_;
     // The shader makes a texture the game marks as gamma linear, after the sample the light is measured against.

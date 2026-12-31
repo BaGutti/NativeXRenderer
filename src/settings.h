@@ -497,6 +497,11 @@ class Settings final : public rex::SettingOwner {
                     "native_x_renderer_texture_log gives it (16 hexadecimal digits), then cartoon=1 for the steps of "
                     "light and outline=1 (thin) or 2 (thick) for the outline; what is not said is off");
   // draw.cpp
+  REX_SETTING(int32_t, cartoon_outline, 2,
+              "The thickest outline the characters of cartoon_textures get, over what the list says for each (D-next-46). "
+                    "0: none; 1: thin, also where the list says thick; 2: as the list says")
+      .Range(0, 2);
+  // draw.cpp
   REX_SETTING(double, cartoon_step, 1.0,
               "The height of a cartoon character's steps of light, in stops: the higher, the fewer steps");
   // draw.cpp
@@ -641,6 +646,7 @@ inline constexpr struct {
     {"native_x_renderer_highlights", "native_x_renderer.highlights"},
     {"native_x_renderer_cartoon", "native_x_renderer.cartoon"},
     {"native_x_renderer_cartoon_textures", "native_x_renderer.cartoon_textures"},
+    {"native_x_renderer_cartoon_outline", "native_x_renderer.cartoon_outline"},
     {"native_x_renderer_cartoon_step", "native_x_renderer.cartoon_step"},
     {"native_x_renderer_cartoon_top", "native_x_renderer.cartoon_top"},
     {"native_x_renderer_cartoon_soft", "native_x_renderer.cartoon_soft"},
