@@ -7567,8 +7567,8 @@ lights over the stage do not reach, by rays through D-next-15's scene.
 - The lights are the renderer's. The game's shadow map has one of its own for each character, always before them, so
   there is none to take for a whole stage. These have fixed directions in the world, one on either side of the band: a
   stage may face either way, and one light left the shadows hidden behind who casts them.
-- Each is a disc: a ray to a place of it, so a boot's shadow is sharp and a head's soft. What is over 7 units (meters)
-  away casts none, or the venue's roof would darken it all.
+- Each is a disc: a ray to a place of it, so a boot's shadow is sharp and a head's soft. What is over 7 units (meters;
+  4 since D-next-44) away casts none, or the venue's roof would darken it all.
 - At half the view's size, averaged over up to 10 views and filtered, as the bounced light, which takes the surfaces
   found here and saves its own rays for them.
 - It multiplies the color, before the reflections and the bounced light add theirs, and never to black: at 1, what one
@@ -8025,3 +8025,21 @@ nothing that shows, and the outlines about 0.4 ms, 0.27 of them the pass at the 
 - No outline with multisampled targets. The lengths are meters, the unit of GH Warriors of Rock's world.
 
 **Revisit if:** a game's world has another unit, or a character shares its textures with the stage.
+
+## D-next-44 — The ray-traced shadows reach 4 meters, not 7 (2026-12-31, BaGutti)
+
+**Symptom:** in GH Warriors of Rock's Z_PunkStage, `ray_shadows` drew dark bands with straight edges over the band, seen best on
+light hair that moves fast, and left the whole band darker than in other places.
+
+**Cause:** the place has a low ceiling. It lies within the 7 units (meters) in which D-next-20's rays look for what casts a shadow,
+so it stood between the band and the two lights. In a frozen picture the singer's head had a mean brightness of 21 of 255 with 7
+meters and 64 with 4; without the average over the views it stayed at 19.
+
+**Decision:** the rays reach 4 meters. A shadow still grows fainter over the last 40 % of the way, so from 2.4 meters on.
+
+**Results** (Linux, Radeon RX 9070 XT, one film of each): the median brightness of the singer's hair over about 2 seconds, against
+the same film without rays: 0.67 with 7 meters and 0.95 with 4. The band's shadows on the floor are still there in the two places
+looked at closely.
+
+**Limits:** what is high or far from what it would shade casts a fainter shadow or none. A tenth of the hair is still darker than
+half of what it is without rays; why is not known.

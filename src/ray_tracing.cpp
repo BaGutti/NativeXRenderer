@@ -709,7 +709,7 @@ void main() {
 constexpr char kShadow[] = R"(
 const float kViews = 10.0;   // averaged at the most
 const float kWide = 0.055;   // a light's radius at a distance of 1
-const float kFar = 7.0;      // what is farther up casts none: the venue's roof and rig
+const float kFar = 4.0;      // what is farther up casts none: the venue's roof and rig (D-next-44)
 void main() {
   // Two pixels an invocation, as the bounced light.
   ivec2 places[2];

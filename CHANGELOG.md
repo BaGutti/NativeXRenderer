@@ -58,7 +58,8 @@ that line.
   do shiny clothes, metal and instruments (D-next-18; `Profile::specular_map`).
 - `bounced_light` (experimental, off by default): lit surfaces light the ones beside them, by the same rays (D-next-19).
   `SetBouncedLightLimit`: the game may hold it down for a while, without changing the setting (D-next-38).
-- `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-20). They
+- `ray_shadows` (experimental, off by default): the band and the stage cast shadows, by the same rays (D-next-20), of
+  what lies within 4 meters (D-next-44). They
   and the bounced light reach what is cut out by its alpha too, such as ripped jeans (D-next-23).
 - The reflections stay sharp near what they mirror (D-next-21).
 - `dust` (off by default): motes of dust float in the main 3D view's lights (D-next-25); it needs no ray tracing.
