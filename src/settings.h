@@ -499,8 +499,7 @@ class Settings final : public rex::SettingOwner {
   // draw.cpp
   REX_SETTING(int32_t, cartoon_outline, 2,
               "The thickest outline the characters of cartoon_textures get, over what the list says for each (D-next-46). "
-                    "0: none; 1: thin, also where the list says thick; 2: as the list says")
-      .Range(0, 2);
+                    "0: none; 1: thin, also where the list says thick; 2: as the list says");
   // draw.cpp
   REX_SETTING(double, cartoon_step, 1.0,
               "The height of a cartoon character's steps of light, in stops: the higher, the fewer steps");
