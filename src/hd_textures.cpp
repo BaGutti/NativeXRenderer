@@ -5,6 +5,7 @@
 
 #include <rex/logging/log_category.h>
 #include <rex/platform/file.h>
+#include <rex/string/text.h>
 
 #include <algorithm>
 #include <cctype>
@@ -209,7 +210,7 @@ void HdTextures::BeginFrame() {
   } else if (!on_) {
     on_ = true;
     if (!listing_) {
-      std::filesystem::path folder = std::filesystem::u8path(GetSettings().hd_textures_folder.Get());
+      std::filesystem::path folder = rex::string::to_path(GetSettings().hd_textures_folder.Get());
       if (folder.is_relative()) folder = rex::platform::GetExecutableFolder() / folder;
       listing_ = true;
       {
