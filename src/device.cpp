@@ -99,7 +99,9 @@ namespace {
 void DILIGENT_CALL_TYPE OnDiligentMessage(DEBUG_MESSAGE_SEVERITY severity, const Char* message, const Char* function,
                                           const Char* file, int line) {
   (void)file, (void)line;
-  static RepeatedMessages repeated;
+  // Never destroyed: the library still speaks while the program ends (a fence's destructor says it waits), after a
+  // static of this function would be gone; its map was then read destroyed and the game closed with a crash.
+  static RepeatedMessages& repeated = *new RepeatedMessages;
   const char* said = message ? message : "";
   const char* where = function ? function : "";
   const RepeatedMessages::Say say = repeated.Take(said);
