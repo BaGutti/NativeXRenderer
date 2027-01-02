@@ -8115,6 +8115,9 @@ The message said "After idling for nan ms": `AllocateMasterBlock` compares a dur
   10th, 100th, 1000th, with the count. Texts that differ in their numbers alone are one text. 256 texts are counted; one more is
   always written.
 - DiligentCore patch 0018: the duration starts at zero.
+- DiligentCore patch 0019: when a dynamic buffer finds the heap full, one more message names the buffer, its size and how
+  many pages of the heap the context holds since its last frame ended, so that the next time says what filled it. It goes
+  through the same count; each buffer's name is a text of its own.
 
 **Alternatives:** a larger heap (it would only hang later if nothing is given back); ending the game at the first such message (a
 single one, recovered by idling the GPU, is only a warning and was seen in runs that went on).
