@@ -77,6 +77,8 @@ class RayTracing {
     Diligent::IBuffer* index_buffer = nullptr;  // null: not indexed
     uint64_t index_offset = 0;
     bool index_16bit = false, strip = false, restart = false;
+    uint8_t undrawn = 0;  // the side of its triangles the game does not draw: 0 none, 1 the back, 2 the front
+    bool unlit = false;  // its colors take none of the stage's light (D-next-50)
     bool shiny = false;  // its pixel shader samples a cube texture: a material the game gives reflections (D-next-18)
     Gloss gloss;
     uint32_t vertex_count = 0;
@@ -117,6 +119,10 @@ class RayTracing {
   void Build(Diligent::IDeviceContext* context);
   // The structure last built, null when that view had nothing.
   Diligent::ITopLevelAS* scene() const { return built_triangles_ ? tlas_.RawPtr() : nullptr; }
+  // Its triangles' corners in view space, three each; w over z is their draw's `undrawn`, and 4 more where it is `unlit`.
+  Diligent::IBufferView* positions() const {
+    return positions_ ? positions_->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE) : nullptr;
+  }
   void DrawDebug(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
                  const AmbientOcclusion::Camera& camera, float z_min, float z_max);
 

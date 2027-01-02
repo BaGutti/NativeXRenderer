@@ -495,7 +495,9 @@ class Settings final : public rex::SettingOwner {
   REX_SETTING(std::string, cartoon_textures, "",
               "The file that lists the textures of the characters drawn as a cartoon, one per line: its hash as "
                     "native_x_renderer_texture_log gives it (16 hexadecimal digits), then cartoon=1 for the steps of "
-                    "light and outline=1 (thin) or 2 (thick) for the outline; what is not said is off");
+                    "light and outline=1 (thin) or 2 (thick) for the outline, and unlit=1 for colors the "
+                    "game draws without the stage's light, which bounced_light and ray_shadows then leave "
+                    "alone; what is not said is off");
   // draw.cpp
   REX_SETTING(int32_t, cartoon_outline, 2,
               "The thickest outline the characters of cartoon_textures get, over what the list says for each (D-next-46). "

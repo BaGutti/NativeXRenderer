@@ -53,7 +53,8 @@ that line.
 - `ray_tracing_debug` (experimental, off by default): the main view's scene rebuilt for ray tracing, seen in place of
   the view (D-next-15).
 - `ao_rays` (experimental, off by default): the ambient occlusion with rays through that scene too (D-next-16); their
-  noise is cleaned before it is joined with the depth's, so that moving faces show no blotches (D-next-42).
+  noise is cleaned before it is joined with the depth's, so that moving faces show no blotches (D-next-42). They pass the
+  sides of triangles the game does not draw, which left black patches on hair made of layers (D-next-49).
 - `reflections` (experimental, off by default): the 3D view's floor reflects the scene, by rays too (D-next-17), and so
   do shiny clothes, metal and instruments (D-next-18; `Profile::specular_map`).
 - `bounced_light` (experimental, off by default): lit surfaces light the ones beside them, by the same rays (D-next-19).
@@ -87,7 +88,8 @@ that line.
 - `cartoon` (0, off, by default) draws the characters listed in the file `cartoon_textures` as a cartoon (D-next-43): the light
   on them in a few steps, a black outline, thin or thick, or both, as the file says for each. `cartoon_step`,
   `cartoon_top` and `cartoon_soft` set the steps. `cartoon_outline` (2) limits the outline of all of them: 0 none, 1 thin,
-  2 as the file says (D-next-46).
+  2 as the file says (D-next-46). `unlit=1` there keeps `bounced_light` and `ray_shadows` off a character
+  whose colors take no light (D-next-50).
 
 ### Fixed
 

@@ -141,7 +141,8 @@ class AmbientOcclusion {
   void Apply(Diligent::IDeviceContext* context, const Targets& targets, Diligent::ITextureView* color,
              Diligent::ITextureView* color_srv, Diligent::ITextureView* depth, const Camera& camera, float z_min,
              float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode = ApplyMode::kWhole,
-             Diligent::ITopLevelAS* scene = nullptr, RayQuality quality = RayQuality::kUltra);
+             Diligent::ITopLevelAS* scene = nullptr, Diligent::IBufferView* positions = nullptr,
+             RayQuality quality = RayQuality::kUltra);
   // D-next-2, inside an operation of the record queue, right after CopySurfaces and Apply at the view's first copy:
   // surface_depth kept as applied_depth.
   void KeepAppliedDepth(Diligent::IDeviceContext* context, const Targets& targets);

@@ -329,7 +329,7 @@ class DrawPath {
   void AddToScene(rex::gpu::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                   const rex::gpu::PrimitiveProcessor::ProcessingResult& primitives, Diligent::IBuffer* index_buffer,
                   uint64_t index_offset, Diligent::VALUE_TYPE index_type, bool shiny,
-                  const RayTracing::Gloss& gloss);
+                  const RayTracing::Gloss& gloss, uint8_t undrawn, bool unlit);
   RayTracing* ray_tracing_ = nullptr;
   WorldVote* world_vote_ = nullptr;
   bool ray_tracing_buffers_set_ = false;
@@ -431,6 +431,7 @@ class DrawPath {
   struct CartoonMark {
     bool steps = false;
     uint32_t outline = 0;
+    bool unlit = false;
   };
   std::unordered_map<uint64_t, CartoonMark> cartoon_textures_;
   Outline* outline_ = nullptr;

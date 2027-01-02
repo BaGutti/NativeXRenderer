@@ -1408,7 +1408,7 @@ void ExecuteDraw(const Command& c) {
             g_ambient_occlusion.CopySurfaces(context, *ao_targets, srv, depth_srv, true);
             g_ambient_occlusion.Apply(context, *ao_targets, view, srv, depth_srv, camera, z_min, z_max, frame,
                                       temporal, true, AmbientOcclusion::ApplyMode::kWhole,
-                                      rays ? g_ray_tracing.scene() : nullptr, quality);
+                                      rays ? g_ray_tracing.scene() : nullptr, g_ray_tracing.positions(), quality);
             g_ambient_occlusion.KeepAppliedDepth(context, *ao_targets);
           });
           g_ao_at_copy = true;
@@ -2296,7 +2296,8 @@ void ApplyAmbientOcclusion() {
           frame = g_ao_frame++, temporal = g_temporal, surfaces = g_ao_surfaces_copied, mode,
           rays, quality = g_ray_quality](IDeviceContext* context) {
     g_ambient_occlusion.Apply(context, *targets, view, srv, depth_srv, camera, z_min, z_max, frame, temporal,
-                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr, quality);
+                              surfaces, mode, rays ? g_ray_tracing.scene() : nullptr, g_ray_tracing.positions(),
+                              quality);
   });
   ++g_ao_applied;
   // D159's log, when nothing else at the view's end counts it.

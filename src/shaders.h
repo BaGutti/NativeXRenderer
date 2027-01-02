@@ -97,6 +97,7 @@ class ShaderCache {
     spirv::Cartoon look;
     bool steps = false;    // the steps of light
     uint32_t outline = 0;  // Outline: 0 none
+    bool unlit = false;    // no bounced light, no traced shadows (D-next-50)
   };
   // The host shader of that translation with those words fixed to `values` (one per index, in their order), `key`
   // a hash of them; made on a worker like a translation. nullptr with `pending` set until it is ready; nullptr

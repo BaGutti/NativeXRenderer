@@ -1087,12 +1087,14 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
   // D146: the pipeline with the pixel shader specialized to those constants, once compiled.
   IPipelineState* pso = pipeline->pso;
   uint32_t outline = 0;  // D-next-43
+  bool unlit = false;    // D-next-50
   if (pixel_shader && shaders_->specialize() && pipeline->signature && !pipeline->motion) {
     ShaderCache::CartoonDraw cartoon;
     const bool is_cartoon = cartoon_ && IsCartoon(*pixel_shader, cartoon);
     pso = ChoosePipeline(*pipeline, state, *pixel_shader, pixel_modification_value,
                          is_cartoon && cartoon.steps ? &cartoon : nullptr);
     if (is_cartoon) outline = cartoon.outline;
+    unlit = is_cartoon && cartoon.unlit;
   }
   {
     MappedBuffer map(queue, system_constants_buffer_);
@@ -1599,8 +1601,11 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
                   sizeof(gloss.color));
       gloss.viewport = viewport;
     }
+    // D-next-49. The structure's front is what this game's winding draws as counter-clockwise.
+    const bool back = (state.cull_mode == uint8_t(CULL_MODE_BACK)) == (state.front_counter_clockwise != 0);
+    const uint8_t undrawn = state.cull_mode == uint8_t(CULL_MODE_NONE) ? 0 : back ? 1 : 2;
     AddToScene(*vertex_shader, vertex_modification.value, primitives, index_buffer, index_offset, index_type, shiny,
-               gloss);
+               gloss, undrawn, unlit);
   }
 
   // Object motion (D48): the main view's draws that write depth, matched with the last frame's; those that
@@ -1653,7 +1658,7 @@ void DrawPath::PrepareMemoryForRead() { memory_->PrepareForRead(); }
 void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modification,
                           const rg::PrimitiveProcessor::ProcessingResult& primitives, IBuffer* index_buffer,
                           uint64_t index_offset, VALUE_TYPE index_type, bool shiny,
-                          const RayTracing::Gloss& gloss) {
+                          const RayTracing::Gloss& gloss, uint8_t undrawn, bool unlit) {
   const bool strip = primitives.host_primitive_type == xenos::PrimitiveType::kTriangleStrip;
   if ((!strip && primitives.host_primitive_type != xenos::PrimitiveType::kTriangleList) ||
       primitives.host_vertex_shader_type != rg::Shader::HostVertexShaderType::kVertex) {
@@ -1696,6 +1701,8 @@ void DrawPath::AddToScene(rg::SPIRVShader& vertex_shader, uint64_t vertex_modifi
   draw.strip = strip;
   draw.shiny = shiny;
   draw.gloss = gloss;
+  draw.undrawn = undrawn;
+  draw.unlit = unlit;
   draw.restart = primitives.host_primitive_reset_enabled;
   draw.vertex_count = primitives.host_draw_vertex_count;
   draw.view_scale[0] = camera.tan_half_fov_x;
@@ -1900,6 +1907,7 @@ void DrawPath::UpdateCartoon() {
       const char* value = word.c_str() + word.find('=') + 1;
       if (word.starts_with("cartoon=")) mark.steps = std::atoi(value) != 0;
       if (word.starts_with("outline=")) mark.outline = uint32_t(std::clamp(std::atoi(value), 0, int(Outline::kThickest)));
+      if (word.starts_with("unlit=")) mark.unlit = std::atoi(value) != 0;
     }
     cartoon_textures_[std::stoull(line.substr(0, 16), nullptr, 16)] = mark;
   }
@@ -1917,6 +1925,7 @@ bool DrawPath::IsCartoon(const rg::SPIRVShader& pixel_shader, ShaderCache::Carto
     // One flat color shows every listed draw, whatever its marks.
     cartoon.steps = listed->second.steps || cartoon_look_.paint;
     cartoon.outline = cartoon_look_.paint ? 0 : std::min(listed->second.outline, cartoon_outline_);
+    cartoon.unlit = listed->second.unlit;
     cartoon.texture = i;
     cartoon.look = cartoon_look_;
     // The shader makes a texture the game marks as gamma linear, after the sample the light is measured against.
