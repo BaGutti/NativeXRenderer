@@ -626,6 +626,10 @@ vec4 Last(vec3 at) {
   return weights > 0.0 ? sum / weights : vec4(0.0);
 }
 )";
+constexpr char kUnlit[] = R"(
+// D-next-50. Whether the draw of the triangle with this first corner is RayTracing::Draw::unlit.
+bool Unlit(uint first) { return positions[first].w > positions[first].z * 3.5; }
+)";
 constexpr char kBounceMain[] = R"(
 layout(binding = 10) uniform sampler2D known_surface;  // the shadows' of this view, where step_size is 1
 const float kViews = 24.0;  // averaged at the most
@@ -645,8 +649,11 @@ void main() {
     if (depth > 0.0) {
       vec3 direction = vec3(((vec2(pixel) + 0.5) / vec2(size) * vec2(2.0, -2.0) + vec2(-1.0, 1.0)) * ray.xy, 1.0);
       vec3 normal = vec3(0.0);
+      bool unlit = false;
       if (step_size == 1u) {
-        normal = texelFetch(known_surface, place, 0).xyz;
+        vec4 known = texelFetch(known_surface, place, 0);
+        normal = known.xyz;
+        unlit = known.w > 0.0 && dot(normal, normal) < 0.5;
       } else {
         rayQueryEXT query;
         float tolerance = max(depth * 0.02, 0.02);
@@ -658,11 +665,15 @@ void main() {
           vec3 a = positions[first].xyz;
           normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
           if (dot(normal, direction) > 0.0) normal = -normal;
+          unlit = Unlit(first);
         } else {
           normal = DepthNormal(pixel, depth);
         }
       }
-      if (dot(normal, normal) > 0.5) {
+      if (unlit) {
+        // D-next-50. No light, and no normal: it gives the surfaces beside it nothing of that in the blur either.
+        surface = vec4(0.0, 0.0, 0.0, depth);
+      } else if (dot(normal, normal) > 0.5) {
         surface = vec4(normal, depth);
         // A place seen a while is lit anew every second view, a checkerboard of them in each.
         vec4 last = Last(ToWorld(direction * depth));
@@ -730,15 +741,19 @@ void main() {
                             depth + tolerance);
       while (rayQueryProceedEXT(query)) {}
       vec3 normal;
+      bool unlit = false;
       if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
         uint first = uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u;
         vec3 a = positions[first].xyz;
         normal = normalize(cross(positions[first + 1u].xyz - a, positions[first + 2u].xyz - a));
         if (dot(normal, direction) > 0.0) normal = -normal;
+        unlit = Unlit(first);
       } else {
         normal = DepthNormal(pixel, depth);
       }
-      if (dot(normal, normal) > 0.5) {
+      if (unlit) {
+        surface = vec4(0.0, 0.0, 0.0, depth);  // no shadow, as no light in kBounceMain, which takes this from here
+      } else if (dot(normal, normal) > 0.5) {
         surface = vec4(normal, depth);
         vec4 last = Last(ToWorld(direction * depth));
         // As the bounced light: a place seen a while in every second view, a checkerboard.
@@ -1310,7 +1325,7 @@ void RayTracing::MakePositions(IDeviceContext* context, std::shared_ptr<const Vi
     const uint32_t vertices = (draw.strip ? draw.vertex_count - 2 : draw.vertex_count / 3) * 3;
     DrawConstants constants{first, first + vertices - 1, {},
                             {draw.view_scale[0], draw.view_scale[1], 0.0f, 0.0f},
-                            {0.0f, 0.0f, 1.0f, 1.0f}};
+                            {0.0f, 0.0f, 1.0f, float(draw.undrawn + (draw.unlit ? 4 : 0))}};
     first += vertices;
     const uint8_t* data = view.data.data() + draw.data;
     if (draw.float_size) Upload(context, draw.pipeline->float_constants, data, draw.float_size);
@@ -1549,7 +1564,8 @@ bool RayTracing::InitializeReflections() {
       reflect_.pso->CreateShaderResourceBinding(&reflect_.srb, true);
     }
   }
-  auto bounce = CreateShader(device_, SHADER_TYPE_COMPUTE, (rays + kBounce + kIncoming + kLast + kBounceMain).c_str(),
+  auto bounce = CreateShader(device_, SHADER_TYPE_COMPUTE,
+                             (rays + kBounce + kIncoming + kLast + kUnlit + kBounceMain).c_str(),
                              "NativeXRenderer bounced light", true);
   const std::string plain = std::string("#version 450\n") + kReflectCommon;
   auto bounce_blur = CreateShader(device_, SHADER_TYPE_COMPUTE, (plain + kBounceBlur).c_str(),
@@ -1573,7 +1589,8 @@ bool RayTracing::InitializeReflections() {
       pass->pso->CreateShaderResourceBinding(&pass->srb, true);
     }
   }
-  auto shadow = CreateShader(device_, SHADER_TYPE_COMPUTE, (rays + kBounce + kIncoming + kLast + kShadow).c_str(),
+  auto shadow = CreateShader(device_, SHADER_TYPE_COMPUTE,
+                             (rays + kBounce + kIncoming + kLast + kUnlit + kShadow).c_str(),
                              "NativeXRenderer ray traced shadows", true);
   if (bounces() && shadow) {
     shadow_.pso = CreateCompute(device_, "NativeXRenderer ray traced shadows", shadow,

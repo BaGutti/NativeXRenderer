@@ -176,6 +176,28 @@ layout(set = 0, binding = 1) uniform sampler2D src_view_depth;
 layout(set = 0, binding = 2, rgba8) uniform writeonly image2D out_term;
 #if RAY_COUNT
 layout(set = 0, binding = 3) uniform accelerationStructureEXT rt_scene;
+layout(std430, set = 0, binding = 4) readonly buffer RtPositions { vec4 positions[]; };
+
+// D-next-49. What a ray meets within `reach`: the distance, or a negative number for nothing. A side of a triangle that
+// the game does not draw is not met within kLayers, as far as the sheets of hair are apart: it stands in front of what
+// it does draw, and is not in the view. Its draw's w / z says which side (RayTracing::Draw::undrawn).
+const float kLayers = 0.2;  // meters
+float Nearest(vec3 origin, vec3 direction, float reach) {
+  float from = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, from, direction, reach);
+    while (rayQueryProceedEXT(query)) {}
+    if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return -1.0;
+    float at = rayQueryGetIntersectionTEXT(query, true);
+    if (at > kLayers) return at;
+    vec4 corner = positions[uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u];
+    float undrawn = mod(round(corner.w / corner.z), 4.0);  // 0: none, 1: the back, 2: the front
+    if (!(undrawn > 0.5) || rayQueryGetIntersectionFrontFaceEXT(query, true) != (undrawn > 1.5)) return at;
+    from = at + 1e-4;
+  }
+  return -1.0;
+}
 #endif
 
 vec3 ViewspacePosition(vec2 screen_pos, float viewspace_depth) {
@@ -298,12 +320,8 @@ void main() {
       float across = sqrt(u.x);
       vec3 direction = tangent * (across * cos(around)) + bitangent * (across * sin(around)) +
                        normal * sqrt(max(1.0 - u.x, 1e-4));
-      rayQueryEXT query;
-      rayQueryInitializeEXT(query, rt_scene, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.0, direction, effect_radius);
-      while (rayQueryProceedEXT(query)) {}
-      if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
-        occlusion += clamp(rayQueryGetIntersectionTEXT(query, true) * falloff_mul + falloff_add, 0.0, 1.0);
-      }
+      float at = Nearest(origin, direction, effect_radius);
+      if (at >= 0.0) occlusion += clamp(at * falloff_mul + falloff_add, 0.0, 1.0);
     }
     ray_visibility = 1.0 - occlusion / float(RAY_COUNT);
   }
@@ -880,7 +898,8 @@ bool AmbientOcclusion::Initialize(IRenderDevice* device, const Settings& setting
     auto create = [&](Pass& pass, const char* name, int count) {
       std::string rays = std::string(kCommon) + levels + "#define RAY_COUNT " + std::to_string(count) + "\n" + kMain;
       rays.replace(rays.find("#version 450"), 12, "#version 460\n#extension GL_EXT_ray_query : require");
-      return CreateComputePass(pass, name, rays, {"src_view_depth"}, {"out_term", "rt_scene"}, true);
+      return CreateComputePass(pass, name, rays, {"src_view_depth"},
+                               {"out_term", "rt_scene", "RtPositions"}, true);
     };
     if (settings_.rays > 1 &&
         !create(rays_fewer_, "NativeXRenderer ambient occlusion fewer rays", settings_.rays / 2)) {
@@ -1054,7 +1073,7 @@ void AmbientOcclusion::Dispatch(IDeviceContext* context, Pass& pass, uint32_t gr
 void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, ITextureView* color,
                              ITextureView* color_srv, ITextureView* depth, const Camera& camera, float z_min,
                              float z_max, uint32_t noise_index, bool temporal, bool surfaces, ApplyMode mode,
-                             ITopLevelAS* scene, RayQuality quality) {
+                             ITopLevelAS* scene, IBufferView* positions, RayQuality quality) {
   if (!active_ || !color || !color_srv || !depth || !targets.depth) return;
   Pass* composite = CompositePass(color->GetDesc().Format);
   if (!composite) return;
@@ -1104,13 +1123,16 @@ void AmbientOcclusion::Apply(IDeviceContext* context, const Targets& targets, IT
   }
   Dispatch(context, prefilter_, (width + 15) / 16, (height + 15) / 16);
 
-  const bool traced = scene && rays_.srb;  // D-next-16
+  const bool traced = scene && positions && rays_.srb;  // D-next-16
   const bool fewest = quality == RayQuality::kLow && rays_fewest_.srb;
   Pass& occlusion = !traced                                              ? main_
                     : fewest                                             ? rays_fewest_
                     : quality != RayQuality::kUltra && rays_fewer_.srb ? rays_fewer_
                                                                          : rays_;
-  if (traced) SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
+  if (traced) {
+    SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "rt_scene", scene);
+    SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "RtPositions", positions);
+  }
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "src_view_depth", view_depth);
   SetVariable(occlusion.srb, SHADER_TYPE_COMPUTE, "out_term",
               targets.term->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS));
