@@ -8100,3 +8100,32 @@ says. The list stays the choice for each character: a thin one stays thin at 2.
 **Alternatives:** the same width for all, whatever the list says (a character chosen thin would come out thick).
 
 **Not looked at yet:** the picture and the cost at 0 and 1.
+
+## D-next-48 — A message of DiligentCore that repeats is counted, not written every time (2027-01-01, BaGutti)
+
+**Context:** a start of Guitar Hero: Warriors of Rock, with a second copy of the game open on the same GPU, hung six seconds in: half a
+second after the game began to look for its downloadable content the dynamic heap (256 MB, D-next's `device.cpp`) was full, and
+stayed full. DiligentCore writes "Space in dynamic heap is exhausted!" for every allocation that fails, so for every draw: 10 GB of
+log in nine minutes, the menu never reached. The same command passed the next time. Only the first 900 lines of that log are left.
+The message said "After idling for nan ms": `AllocateMasterBlock` compares a duration that was never given a first value with its
+60 ms limit, so its wait for pending frames ran or not by what the stack held; here it did not run.
+
+**Decision:** two things, neither of them the cause of the full heap.
+- `RepeatedMessages` (`repeated_messages.h`) in front of the log: the first 5 of a text are written as they come, then only the
+  10th, 100th, 1000th, with the count. Texts that differ in their numbers alone are one text. 256 texts are counted; one more is
+  always written.
+- DiligentCore patch 0018: the duration starts at zero.
+
+**Alternatives:** a larger heap (it would only hang later if nothing is given back); ending the game at the first such message (a
+single one, recovered by idling the GPU, is only a warning and was seen in runs that went on).
+
+**Not looked at yet:** why the heap filled and was not given back: whether frames were not finishing, so that nothing returned to the
+heap, and what the other copy's load on the GPU had to do with it. Not reproduced. Patch 0018 applies to the file (`git apply
+--check`) and `device.cpp` compiles with the change; the game was not built or run with either, and whether the 60 ms wait would
+have freed space in that run is not known.
+
+**Verification:** `tests/repeated_messages_test.cpp`, a program of its own (its first lines say how to build it): the checks hold, and
+three wrong versions of the rule each fail one.
+
+**Revisit if:** the hang is reproduced: then the cause, and whether the game should end with a message instead of going on without
+its draws.

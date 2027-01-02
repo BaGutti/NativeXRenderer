@@ -91,6 +91,9 @@ that line.
 
 ### Fixed
 
+- A message of DiligentCore that repeats no longer fills the log: its first 5 are written, then only the 10th, 100th,
+  1000th with the count. A game whose dynamic heap stayed full wrote 10 GB in nine minutes (D-next-48). DiligentCore patch
+  0018: the heap's wait for space before it idles the GPU starts from zero, not from whatever the stack held.
 - An image in place of a texture that the game keeps as B, G, R, A (8_8_8_8, 1_5_5_5) had its red and blue swapped. An image
   already made with them swapped to make up for it shows them swapped now. `texture_dump` writes the 8_8_8_8 files with their
   colors as drawn.

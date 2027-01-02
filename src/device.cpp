@@ -8,6 +8,7 @@
 #include "pipeline_crash.h"
 #include "queries.h"
 #include "ray_tracing.h"
+#include "repeated_messages.h"
 
 #include <rex/gpu/graphics_system.h>
 #include <rex/logging/log_category.h>
@@ -93,12 +94,20 @@ void* VulkanProc(void* loader, const char* name) {
 
 namespace {
 
-// DiligentCore's messages, in the game's log.
+// DiligentCore's messages, in the game's log. One that comes again and again is written a few times, then only at
+// its 10th, 100th, 1000th time with the count (repeated_messages.h): a full dynamic heap gives one for every draw.
 void DILIGENT_CALL_TYPE OnDiligentMessage(DEBUG_MESSAGE_SEVERITY severity, const Char* message, const Char* function,
                                           const Char* file, int line) {
   (void)file, (void)line;
-  const char* text = message ? message : "";
+  static RepeatedMessages repeated;
+  const char* said = message ? message : "";
   const char* where = function ? function : "";
+  const RepeatedMessages::Say say = repeated.Take(said);
+  if (!say.write) return;
+  const std::string text =
+      say.times ? std::format("{} [{} times so far; after the first {} only every tenfold is written]", said,
+                              say.times, RepeatedMessages::kFirst)
+                : std::string(said);
   switch (severity) {
     case DEBUG_MESSAGE_SEVERITY_INFO:
       REXLOG_INFO("[native_x_renderer] DiligentCore: {}", text);
