@@ -1087,6 +1087,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
   // D146: the pipeline with the pixel shader specialized to those constants, once compiled.
   IPipelineState* pso = pipeline->pso;
   uint32_t outline = 0;  // D-next-43
+  bool listed = false;   // D-next-49
   bool unlit = false;    // D-next-50
   if (pixel_shader && shaders_->specialize() && pipeline->signature && !pipeline->motion) {
     ShaderCache::CartoonDraw cartoon;
@@ -1094,6 +1095,7 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
     pso = ChoosePipeline(*pipeline, state, *pixel_shader, pixel_modification_value,
                          is_cartoon && cartoon.steps ? &cartoon : nullptr);
     if (is_cartoon) outline = cartoon.outline;
+    listed = is_cartoon;
     unlit = is_cartoon && cartoon.unlit;
   }
   {
@@ -1601,9 +1603,10 @@ bool DrawPath::DrawInternal(const StateTracker::Program& vertex_program, const S
                   sizeof(gloss.color));
       gloss.viewport = viewport;
     }
-    // D-next-49. The structure's front is what this game's winding draws as counter-clockwise.
+    // D-next-49, for the characters of cartoon_textures: a stage's rocks have no undersides, and need the side from
+    // behind. The structure's front is what this game's winding draws as counter-clockwise.
     const bool back = (state.cull_mode == uint8_t(CULL_MODE_BACK)) == (state.front_counter_clockwise != 0);
-    const uint8_t undrawn = state.cull_mode == uint8_t(CULL_MODE_NONE) ? 0 : back ? 1 : 2;
+    const uint8_t undrawn = !listed || state.cull_mode == uint8_t(CULL_MODE_NONE) ? 0 : back ? 1 : 2;
     AddToScene(*vertex_shader, vertex_modification.value, primitives, index_buffer, index_offset, index_type, shiny,
                gloss, undrawn, unlit);
   }

@@ -8103,28 +8103,37 @@ says. The list stays the choice for each character: a thin one stays thin at 2.
 
 ## D-next-49 — The occlusion's rays pass the sides of triangles the game does not draw (2027-01-01, BaGutti)
 
-**Context:** long hair made of layers had black patches with `ao_rays`, and none without. The structure holds every triangle of a
-draw, both sides solid. The game draws such hair with its back faces culled: the sheet that is seen has the undrawn side of
-another one a few millimeters before it, which stopped every ray.
+**Context:** long hair made of layers had black patches with `ao_rays`, and none without. The structure holds every
+triangle of a draw, both sides solid. The game draws such hair with its back faces culled: the sheet that is seen has
+the undrawn side of another one a few millimeters before it, which stopped every ray.
 
-**Decision:** each draw's undrawn side (none, back or front) goes with its corners in view space, as the quotient of their w
-and z. The occlusion's ray that meets a triangle from that side goes on behind it, four times at most.
+**Decision:** the undrawn side (none, back or front) of each draw of a character that `cartoon_textures` lists
+(D-next-43, with `cartoon`) goes with its corners in view space, as the quotient of their w and z. The occlusion's ray
+that meets a triangle from that side within 20 cm goes on behind it, four times at most.
 
-- **Only the occlusion.** For the reflections, the shadows and the bounced light a surface seen from behind still stops the
-  light: a wall has no back of its own.
+- **Only listed characters.** A stage's rocks and boxes are made without their undersides, and the back of their top
+  side stands for them. For every draw and without a limit the shade under an overhang was lost, 15 of 255 on a stage's
+  rocks; within 10 cm still the dark line where a rock or the stage's edge meets the ground. A character that is not
+  listed keeps the patches: its `outline=1` line, or any other, is enough.
+- **Within 20 cm**, farther than the sheets of hair are apart: a skirt's shade on the floor stays. At 5 cm some black
+  was left on the hair.
+- **Only the occlusion.** For the reflections, the shadows and the bounced light a surface seen from behind still stops
+  the light: a wall has no back of its own.
 - The instance's own culling cannot do it: the whole view is one instance, and its draws differ.
 
-**Alternatives:** the rays starting farther from the surface (3 cm did not clear the patches, and takes away the shade in folds).
+**Alternatives:** only what bones move (a game may move its characters on the CPU, and their draws look like any other);
+the rays starting farther from the surface (3 cm did not clear the patches, and takes away the shade in folds).
 
 ## D-next-50 — Characters without the stage's light get no bounced light and no traced shadows (2027-01-01, BaGutti)
 
-**Context:** a character with flat, drawn colors can have a material that takes no light at all: its texture is nearly all there is
-in the picture. `bounced_light` adds to that as to any bright surface, and light cloth turns white, its gray lines gone. `ray_shadows` takes a light away from it that it never had: dark
-patches in its hair.
+**Context:** a character with flat, drawn colors can have a material that takes no light at all: its texture is nearly
+all there is in the picture. `bounced_light` adds to that as to any bright surface, and light cloth turns white, its
+gray lines gone. `ray_shadows` takes a light away from it that it never had: dark patches in its hair.
 
-**Decision:** the mark `unlit=1` in the list `cartoon_textures` (D-next-43), which like the others needs `cartoon`. The draw's
-triangles carry it beside D-next-49's side; the bounced light and the traced shadows leave the pixels that show them alone, and their
-blur takes nothing from or to them. They still light and shade what is beside them, and keep the occlusion.
+**Decision:** the mark `unlit=1` in the list `cartoon_textures` (D-next-43), which like the others needs `cartoon`. The
+draw's triangles carry it beside D-next-49's side; the bounced light and the traced shadows leave the pixels that show
+them alone, and their blur takes nothing from or to them. They still light and shade what is beside them, and keep the
+occlusion.
 
-**Alternatives:** less bounced light on all that is bright already (a venue's painted panels and neon lose what they get from it,
-which is a good part of the effect).
+**Alternatives:** less bounced light on all that is bright already (a venue's painted panels and neon lose what they get
+from it, which is a good part of the effect).

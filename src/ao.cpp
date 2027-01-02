@@ -179,8 +179,9 @@ layout(set = 0, binding = 3) uniform accelerationStructureEXT rt_scene;
 layout(std430, set = 0, binding = 4) readonly buffer RtPositions { vec4 positions[]; };
 
 // D-next-49. What a ray meets within `reach`: the distance, or a negative number for nothing. A side of a triangle that
-// the game does not draw is not met: it stands in front of what it does draw, and is not in the view. Its draw's w / z
-// says which side (RayTracing::Draw::undrawn).
+// the game does not draw is not met within kLayers, as far as the sheets of hair are apart: it stands in front of what
+// it does draw, and is not in the view. Its draw's w / z says which side (RayTracing::Draw::undrawn).
+const float kLayers = 0.2;  // meters
 float Nearest(vec3 origin, vec3 direction, float reach) {
   float from = 0.0;
   for (int i = 0; i < 4; ++i) {
@@ -189,6 +190,7 @@ float Nearest(vec3 origin, vec3 direction, float reach) {
     while (rayQueryProceedEXT(query)) {}
     if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionTriangleEXT) return -1.0;
     float at = rayQueryGetIntersectionTEXT(query, true);
+    if (at > kLayers) return at;
     vec4 corner = positions[uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)) * 3u];
     float undrawn = mod(round(corner.w / corner.z), 4.0);  // 0: none, 1: the back, 2: the front
     if (!(undrawn > 0.5) || rayQueryGetIntersectionFrontFaceEXT(query, true) != (undrawn > 1.5)) return at;
