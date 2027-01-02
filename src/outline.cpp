@@ -146,9 +146,21 @@ bool Outline::Initialize(IRenderDevice* device) {
   return active();
 }
 
-ITextureView* Outline::Mask(uint32_t width, uint32_t height, bool& first) {
-  if (!mask_ || mask_->GetDesc().Width != width || mask_->GetDesc().Height != height) {
-    mask_.Release();
+RefCntAutoPtr<ITexture> Outline::Mask(uint32_t width, uint32_t height, bool& first) {
+  Sized* found = nullptr;
+  Sized* oldest = &masks_[0];
+  for (Sized& mask : masks_) {
+    if (mask.texture && mask.width == width && mask.height == height) {
+      found = &mask;
+      break;
+    }
+    if (mask.last_use < oldest->last_use) oldest = &mask;  // one never used has 0
+  }
+  if (!found) {
+    found = oldest;
+    found->texture.Release();
+    found->used = false;
+    found->last_use = 0;
     TextureDesc desc;
     desc.Name = "NativeXRenderer outline mask";
     desc.Type = RESOURCE_DIM_TEX_2D;
@@ -156,19 +168,24 @@ ITextureView* Outline::Mask(uint32_t width, uint32_t height, bool& first) {
     desc.Height = height;
     desc.Format = kMaskFormat;
     desc.BindFlags = BIND_SHADER_RESOURCE | BIND_RENDER_TARGET;
-    device_->CreateTexture(desc, nullptr, &mask_);
-    used_ = false;
-    if (!mask_) return nullptr;
+    device_->CreateTexture(desc, nullptr, &found->texture);
+    if (!found->texture) return {};
+    found->width = width;
+    found->height = height;
   }
-  first = !used_;
-  used_ = true;
-  return mask_->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+  found->last_use = ++uses_;
+  first = !found->used;
+  found->used = true;
+  return found->texture;
 }
 
-bool Outline::Take(uint32_t width, uint32_t height) {
-  const bool used = used_ && mask_ && mask_->GetDesc().Width == width && mask_->GetDesc().Height == height;
-  used_ = false;
-  return used;
+RefCntAutoPtr<ITexture> Outline::Take(uint32_t width, uint32_t height) {
+  RefCntAutoPtr<ITexture> taken;
+  for (Sized& mask : masks_) {
+    if (mask.used && mask.texture && mask.width == width && mask.height == height) taken = mask.texture;
+    mask.used = false;
+  }
+  return taken;
 }
 
 Outline::Pass* Outline::DrawPass(TEXTURE_FORMAT format) {
@@ -212,9 +229,9 @@ Outline::Pass* Outline::DrawPass(TEXTURE_FORMAT format) {
   return &pass;
 }
 
-void Outline::Draw(IDeviceContext* context, ITextureView* color, ITextureView* depth,
+void Outline::Draw(IDeviceContext* context, ITexture* mask, ITextureView* color, ITextureView* depth,
                    const AmbientOcclusion::Camera& camera, float z_min, float z_max) {
-  Pass* pass = color && depth && mask_ ? DrawPass(color->GetDesc().Format) : nullptr;
+  Pass* pass = color && depth && mask ? DrawPass(color->GetDesc().Format) : nullptr;
   if (!pass) return;
   const TextureDesc& target = color->GetTexture()->GetDesc();
   const float scale = float(target.Height) / 1080.0f;
@@ -246,7 +263,7 @@ void Outline::Draw(IDeviceContext* context, ITextureView* color, ITextureView* d
   viewport.MaxDepth = 1.0f;
   context->SetViewports(1, &viewport, 0, 0);
   Set(pass->srb, "scene_depth", depth);
-  Set(pass->srb, "mask", mask_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+  Set(pass->srb, "mask", mask->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
   context->SetPipelineState(pass->pso);
   context->CommitShaderResources(pass->srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   DrawAttribs draw;

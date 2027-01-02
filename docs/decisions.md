@@ -8169,3 +8169,22 @@ occlusion.
 
 **Alternatives:** less bounced light on all that is bright already (a venue's painted panels and neon lose what they get
 from it, which is a good part of the effect).
+
+## D-next-51 — One outline mask for each size, kept by the draws that go into it (2027-01-02, BaGutti)
+
+**Problem:** with an upscaling mode, a frame draws the cartoon characters into a view at the render scale and into one
+at the full size (1066x600 and 1600x900 in the measured run). The outline had one mask, so every change of size let go
+of it and made another, several times a second, on the thread that takes the game's draws. The draws already queued
+kept the old mask's view as a plain pointer, and the record thread used it after the texture was gone. Seen as a crash
+in `Outline::Mask`, at the second read of the mask's size, about once in three starts on a busy PC, in the way into
+the lobby, while loading and in a song.
+
+**Decision:** `Outline` keeps up to four masks, one for each size in use; a new size takes the place of the one not
+used for the longest. `Mask` and `Take` give a counted reference: the queued draw and the recorded outline pass each
+keep their mask alive until they have run, and `Draw` is handed its mask instead of reading the outline's own from the
+record thread.
+
+**Checked:** see the commit's message for the counts.
+
+**Alternatives:** a lock around the single mask (it stops the crash, but a texture is still made at every change of
+size, and the mask of one size is lost to the other within a frame).

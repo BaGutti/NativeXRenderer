@@ -2436,14 +2436,15 @@ void ApplyOutline() {
   const HostTarget* depth = g_scene_depth;
   AmbientOcclusion::Camera camera;
   float z_min = 0.0f, z_max = 1.0f;
-  if (!g_draw || !depth || !g_outline.Take(depth->width, depth->height) || !color || !color->view || !depth->srv ||
-      color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
+  RefCntAutoPtr<ITexture> mask;
+  if (!g_draw || !depth || !(mask = g_outline.Take(depth->width, depth->height)) || !color || !color->view ||
+      !depth->srv || color->samples != 1 || depth->samples != 1 || color->width != depth->width || color->height != depth->height ||
       !AmbientOcclusionCamera(camera, z_min, z_max)) {
     return;
   }
   PassScope pass(PassTimer::kOutline);
-  Record([view = color->view, srv = depth->srv, camera, z_min, z_max](IDeviceContext* context) {
-    g_outline.Draw(context, view, srv, camera, z_min, z_max);
+  Record([mask, view = color->view, srv = depth->srv, camera, z_min, z_max](IDeviceContext* context) {
+    g_outline.Draw(context, mask, view, srv, camera, z_min, z_max);
   });
   g_draw->TargetsChanged();
 }

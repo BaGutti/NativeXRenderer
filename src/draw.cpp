@@ -1861,11 +1861,13 @@ void DrawPath::DrawOutlineMask(Pipeline& pipeline, const PipelineState& state, c
   }
   if (!pipelines_->VariantReady(variant)) return;
   bool first = false;
-  ITextureView* target = outline_->Mask(depth.width, depth.height, first);
-  if (!target) return;
+  // D-next-51: the operation keeps the mask itself, which another size's draw may let go of before this one is recorded.
+  RefCntAutoPtr<ITexture> mask = outline_->Mask(depth.width, depth.height, first);
+  if (!mask) return;
   IShaderResourceBinding* srb = draw.set ? draw.set->srb.RawPtr() : pipeline.srb.RawPtr();
-  device_->queue().Push([target, first, view = depth.view, pso = variant.pso.RawPtr(), srb, viewport = viewport_,
+  device_->queue().Push([mask, first, view = depth.view, pso = variant.pso.RawPtr(), srb, viewport = viewport_,
                          scissor = scissor_, draw](IDeviceContext* context) {
+    ITextureView* target = mask->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
     ITextureView* colors[1] = {target};
     context->SetRenderTargets(1, colors, view, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     if (first) {

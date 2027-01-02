@@ -35,11 +35,14 @@ class Outline {
   // Writes the depth of a draw's pixels, and which outline (1 to kThickest) they get.
   Diligent::IShader* mask_shader(uint32_t outline) const { return mask_shaders_[outline - 1]; }
   // The texture the draws go into, of the view's size, and whether this is its first use since the last Take: the
-  // caller clears it to -1.
-  Diligent::ITextureView* Mask(uint32_t width, uint32_t height, bool& first);
-  // Whether anything was drawn into it since the last call, for a view of this size.
-  bool Take(uint32_t width, uint32_t height);
-  void Draw(Diligent::IDeviceContext* context, Diligent::ITextureView* color, Diligent::ITextureView* depth,
+  // caller clears it to -1. One is kept for each size in use (D-next-51), and the caller keeps the reference for as
+  // long as an operation it queued draws into it. Null if it could not be made.
+  Diligent::RefCntAutoPtr<Diligent::ITexture> Mask(uint32_t width, uint32_t height, bool& first);
+  // The mask of a view of this size if anything was drawn into it since the last call, else null.
+  Diligent::RefCntAutoPtr<Diligent::ITexture> Take(uint32_t width, uint32_t height);
+  // `mask` is what Take gave: this runs where the operations are recorded, and reads no mask of its own.
+  void Draw(Diligent::IDeviceContext* context, Diligent::ITexture* mask, Diligent::ITextureView* color,
+            Diligent::ITextureView* depth,
             const AmbientOcclusion::Camera& camera, float z_min, float z_max);
 
  private:
@@ -52,8 +55,17 @@ class Outline {
   Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device_;
   Diligent::RefCntAutoPtr<Diligent::IBuffer> constants_;
   std::array<Diligent::RefCntAutoPtr<Diligent::IShader>, kThickest> mask_shaders_;
-  Diligent::RefCntAutoPtr<Diligent::ITexture> mask_;
-  bool used_ = false;
+  // D-next-51: a view at the render scale and one at the full size take turns within a frame, so one mask is kept
+  // for each size; the one not used for the longest gives way to a new size.
+  struct Sized {
+    Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
+    uint32_t width = 0, height = 0;
+    uint64_t last_use = 0;
+    bool used = false;
+  };
+  static constexpr size_t kMasks = 4;
+  std::array<Sized, kMasks> masks_;
+  uint64_t uses_ = 0;
   std::map<Diligent::TEXTURE_FORMAT, Pass> draw_;
 };
 
