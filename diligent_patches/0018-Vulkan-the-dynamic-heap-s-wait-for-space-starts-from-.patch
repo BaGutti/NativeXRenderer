@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: BaGutti <33560967+BaGutti@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:00:00 -0500
+Subject: [PATCH] Vulkan: the dynamic heap's wait for space starts from zero
+
+AllocateMasterBlock waits up to 60 ms for pending frames to give space back
+before it idles the GPU. The duration it compares with that limit had no
+first value, so the wait ran or not by what the stack held: a log of
+NativeXRenderer shows "After idling for nan ms", a wait that never ran.
+---
+ Graphics/GraphicsEngineVulkan/src/VulkanDynamicHeap.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Graphics/GraphicsEngineVulkan/src/VulkanDynamicHeap.cpp b/Graphics/GraphicsEngineVulkan/src/VulkanDynamicHeap.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/VulkanDynamicHeap.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/VulkanDynamicHeap.cpp
+@@ -160,7 +160,7 @@
+         auto                          StartIdleTime   = std::chrono::high_resolution_clock::now();
+         static constexpr const auto   SleepPeriod     = std::chrono::milliseconds(1);
+         static constexpr const auto   MaxIdleDuration = std::chrono::duration<double>{60.0 / 1000.0}; // 60 ms
+-        std::chrono::duration<double> IdleDuration;
++        std::chrono::duration<double> IdleDuration{0.0};
+         Uint32                        SleepIterations = 0;
+         while (!Block.IsValid() && IdleDuration < MaxIdleDuration)
+         {
+-- 
+2.47.0
+

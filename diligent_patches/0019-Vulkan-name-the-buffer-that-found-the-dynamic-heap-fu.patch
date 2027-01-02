@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: BaGutti <33560967+BaGutti@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:30:00 -0500
+Subject: [PATCH] Vulkan: name the buffer that found the dynamic heap full
+
+When a dynamic buffer cannot be mapped because the dynamic heap has no space,
+one more message says which buffer it was, its size, and how many pages of
+the heap this context holds since its last frame ended. The heap's own
+message names neither.
+---
+ Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+--- a/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/DeviceContextVkImpl.cpp
+@@ -2329,6 +2329,14 @@
+             if ((MapFlags & MAP_FLAG_DISCARD) != 0 || !DynAllocation)
+             {
+                 DynAllocation = AllocateDynamicSpace(BuffDesc.Size, pBufferVk->m_DynamicOffsetAlignment);
++                if (!DynAllocation)
++                {
++                    // NativeXRenderer's patch: which buffer found the dynamic heap full, and how much of it
++                    // this context has taken since its last frame ended.
++                    LOG_ERROR_MESSAGE("No dynamic space for buffer '", BuffDesc.Name, "' of ", BuffDesc.Size,
++                                      " bytes: this context holds ", m_DynamicHeap.GetAllocatedMasterBlockCount(),
++                                      " pages of the dynamic heap since its last frame ended");
++                }
+             }
+             else
+             {
+-- 
+2.47.0
+
